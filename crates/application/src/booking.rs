@@ -46,6 +46,8 @@ pub struct LegalDocuments {
     pub payment_non_refundable: LegalDocument,
     pub age_18_plus: LegalDocument,
     pub sensitive_data_processing: LegalDocument,
+    /// Opcional: sin él no hay recordatorio.
+    pub operational_reminders: LegalDocument,
     /// Contrato de encargo de tratamiento que acepta el `owner` del local.
     pub dpa: LegalDocument,
 }
@@ -65,6 +67,7 @@ impl Default for LegalDocuments {
             sensitive_data_processing: draft(
                 "Autorizo el tratamiento de los datos sensibles que entrego para esta atención.",
             ),
+            operational_reminders: draft("Quiero recibir un recordatorio de mi hora."),
             dpa: draft(
                 "El local, como responsable, encarga a la plataforma el tratamiento de los datos de sus clientes.",
             ),
@@ -78,6 +81,7 @@ pub struct AcceptedConsents {
     pub payment_non_refundable: Option<String>,
     pub age_18_plus: Option<String>,
     pub sensitive_data_processing: Option<String>,
+    pub operational_reminders: Option<String>,
 }
 
 pub struct GuestContact {
@@ -144,6 +148,8 @@ pub struct Availability {
     /// Documentos que habrá que aceptar para reservar este servicio.
     pub documents: Vec<(ConsentType, LegalDocument)>,
     pub sensitive_document: Option<LegalDocument>,
+    /// Aceptarlo es opcional.
+    pub reminders_document: LegalDocument,
 }
 
 fn corrupt(what: &str) -> AppError {
@@ -314,6 +320,7 @@ struct Quote {
     due_now: Clp,
     consents: Vec<(ConsentType, LegalDocument)>,
     sensitive: Option<LegalDocument>,
+    reminders: Option<LegalDocument>,
 }
 
 fn accepted(
@@ -410,6 +417,7 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
             timezone: schedule.timezone,
             slots,
             documents,
+            reminders_document: self.documents.operational_reminders.clone(),
             sensitive_document: (schedule.service.may_collect_sensitive_data
                 || schedule.service.allows_reference_images)
                 .then(|| self.documents.sensitive_data_processing.clone()),
@@ -470,6 +478,17 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
                 "sensitive_data_processing",
             )?),
         };
+        let reminders = given
+            .operational_reminders
+            .as_ref()
+            .map(|_| {
+                accepted(
+                    given.operational_reminders.as_ref(),
+                    &self.documents.operational_reminders,
+                    "operational_reminders",
+                )
+            })
+            .transpose()?;
         Ok(Quote {
             timing,
             total,
@@ -477,6 +496,7 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
             due_now,
             consents,
             sensitive,
+            reminders,
         })
     }
 
@@ -613,6 +633,12 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
             status,
             hold_expires_at,
             manage_token_hash: self.tools.sha256(manage_token.as_bytes()),
+            manage_token_enc: self.seal(
+                &key,
+                "bookings.manage_token_enc",
+                row,
+                Some(manage_token.as_str()),
+            )?,
             customer_notes_enc: self.seal(
                 &key,
                 "bookings.customer_notes_enc",
@@ -732,6 +758,18 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
                 id: row,
             };
             tx.insert_booking_consent(id, &consent).await?;
+        }
+        if let Some(document) = &quote.reminders {
+            tx.insert_privacy_consent(
+                id,
+                &NewPrivacyConsent {
+                    account_id: customer.map(|c| c.account_id),
+                    purpose: PrivacyPurpose::OperationalReminders,
+                    policy_version: document.version.clone(),
+                    text_sha256: self.tools.sha256(document.text.as_bytes()),
+                },
+            )
+            .await?;
         }
         if let (Some(document), Some(content)) = (&quote.sensitive, &request.sensitive_notes) {
             // El consentimiento queda registrado antes que el dato que ampara.

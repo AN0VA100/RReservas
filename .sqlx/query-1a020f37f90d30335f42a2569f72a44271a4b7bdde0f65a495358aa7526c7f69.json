@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO calendar_sync_states (id, tenant_id, resource_id, provider,\n                 external_calendar_id) VALUES ($1, $2, $3, 'google_calendar', $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1a020f37f90d30335f42a2569f72a44271a4b7bdde0f65a495358aa7526c7f69"
+}

@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, watch_token_hash FROM calendar_sync_states\n              WHERE tenant_id = $1 AND watch_channel_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "calendar_sync_states",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "watch_token_hash",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "calendar_sync_states",
+            "name": "watch_token_hash"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "d78bdf1811c6bacc2db536856ce4a6950004b41a6ef91859a613b4d42ce1e663"
+}

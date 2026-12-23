@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.resource_id FROM booking_allocations a\n               JOIN resources r ON r.tenant_id = a.tenant_id AND r.id = a.resource_id\n              WHERE a.tenant_id = $1 AND a.booking_id = $2\n                AND (a.released_reason IS NULL\n                     OR a.released_reason NOT IN ('rescheduled', 'expired'))\n              ORDER BY (r.resource_type <> 'professional'), a.resource_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "resource_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "booking_allocations",
+            "name": "resource_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "db0f06d4547ac89f233003dbb09e436fcf092a8c645d3a36e85857388039eb6a"
+}

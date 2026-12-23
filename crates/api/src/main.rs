@@ -61,6 +61,7 @@ async fn main() -> ExitCode {
     let jobs = workers::spawn_privacy_jobs(config.state.privacy.clone(), config.privacy_interval);
     let retention =
         workers::spawn_retention(config.state.privacy.clone(), config.retention_interval);
+    let outbox = config.state.dispatcher().spawn(config.outbox_interval);
     let limiters = workers::spawn_limiter_cleanup(config.state.limiters.clone());
     let app =
         router(config.state, Zones::default()).into_make_service_with_connect_info::<SocketAddr>();
@@ -71,6 +72,7 @@ async fn main() -> ExitCode {
     projector.abort();
     jobs.abort();
     retention.abort();
+    outbox.abort();
     limiters.abort();
     if let Some(files) = files {
         files.abort();

@@ -124,6 +124,7 @@ impl PaymentProvider for MockPaymentProvider {
             .insert(order.reference, (order.booking_id, order.amount));
         Ok(Checkout {
             redirect_url: format!("mock://checkout/{}", order.reference),
+            token_ws: None,
         })
     }
 

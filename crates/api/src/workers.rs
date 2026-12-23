@@ -1,5 +1,7 @@
 //! Tareas en segundo plano del mismo binario.
 
+pub mod outbox_dispatcher;
+
 use crate::http::Limiters;
 use std::time::Duration;
 

@@ -8,7 +8,9 @@ use application::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use infrastructure::{
+    calendar::google::GoogleCalendarProvider,
     crypto::{BlindIndex, EnvelopeCrypto, parse_key, random_bytes},
+    email::{Transport, dev::DevMailbox, resend::ResendEmail},
     jwt::JwtKeys,
     passkey::PasskeyEngine,
     password::{Argon2Hasher, Argon2Settings},
@@ -16,6 +18,7 @@ use infrastructure::{
         Gateway,
         mercadopago::{MercadoPagoCheckoutPro, MercadoPagoUrls},
         mock::MockPaymentProvider,
+        webpay::{TransbankWebpayPlus, WebpayEnvironment},
     },
     storage::{LocalStorageProvider, S3Settings, S3StorageProvider, Storage},
     store::PgAuthStore,
@@ -26,7 +29,7 @@ use sqlx::postgres::PgPoolOptions;
 use thiserror::Error;
 use zeroize::Zeroizing;
 
-use crate::{AppState, SharedState, http::HttpSettings};
+use crate::{AppState, Integrations, SharedState, http::HttpSettings};
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -43,6 +46,7 @@ pub struct Config {
     pub availability_interval: Duration,
     pub privacy_interval: Duration,
     pub retention_interval: Duration,
+    pub outbox_interval: Duration,
     pub storage: Arc<Storage>,
     /// Solo con almacenamiento local: dónde escucha su servidor de archivos.
     pub storage_bind: Option<SocketAddr>,
@@ -80,6 +84,11 @@ fn documents() -> Result<LegalDocuments, ConfigError> {
         &mut documents.sensitive_data_processing,
         "LEGAL_SENSITIVE_VERSION",
         "LEGAL_SENSITIVE_TEXT",
+    )?;
+    load(
+        &mut documents.operational_reminders,
+        "LEGAL_REMINDERS_VERSION",
+        "LEGAL_REMINDERS_TEXT",
     )?;
     load(&mut documents.dpa, "LEGAL_DPA_VERSION", "LEGAL_DPA_TEXT")?;
     // La versión queda en la auditoría: debe pasar su filtro de datos personales.
@@ -137,19 +146,23 @@ fn envelope() -> Result<EnvelopeCrypto, ConfigError> {
 fn payment_provider() -> Result<Gateway, ConfigError> {
     match optional("PAYMENT_PROVIDER", "mock".to_owned())?.as_str() {
         "mock" => mock_provider(),
-        "mercadopago" => {
-            let api_base = required("PUBLIC_API_URL")?;
-            https_url(&api_base, "PUBLIC_API_URL")?;
-            let return_url = optional("PAYMENT_RETURN_URL", String::new())?;
-            if !return_url.is_empty() {
-                https_url(&return_url, "PAYMENT_RETURN_URL")?;
-            }
-            MercadoPagoCheckoutPro::new(MercadoPagoUrls {
-                api_base,
-                return_url: (!return_url.is_empty()).then_some(return_url),
-            })
-            .map(Gateway::from)
-            .map_err(|_| ConfigError::Invalid("PAYMENT_PROVIDER"))
+        "mercadopago" => MercadoPagoCheckoutPro::new(MercadoPagoUrls {
+            api_base: public_api_url()?.ok_or(ConfigError::Missing("PUBLIC_API_URL"))?,
+            return_url: https_optional("PAYMENT_RETURN_URL")?,
+        })
+        .map(Gateway::from)
+        .map_err(|_| ConfigError::Invalid("PAYMENT_PROVIDER")),
+        "webpay" => {
+            // Sin valor por defecto: cobrar de verdad o de prueba se elige a propósito.
+            let environment = match required("WEBPAY_ENVIRONMENT")?.as_str() {
+                "integration" => WebpayEnvironment::Integration,
+                "production" => WebpayEnvironment::Production,
+                _ => return Err(ConfigError::Invalid("WEBPAY_ENVIRONMENT")),
+            };
+            let api_base = public_api_url()?.ok_or(ConfigError::Missing("PUBLIC_API_URL"))?;
+            TransbankWebpayPlus::new(environment, api_base)
+                .map(Gateway::from)
+                .map_err(|_| ConfigError::Invalid("PAYMENT_PROVIDER"))
         }
         _ => Err(ConfigError::Invalid("PAYMENT_PROVIDER")),
     }
@@ -161,6 +174,46 @@ fn https_url(value: &str, name: &'static str) -> Result<(), ConfigError> {
         .filter(|u| u.scheme() == "https" && u.host_str().is_some())
         .map(|_| ())
         .ok_or(ConfigError::Invalid(name))
+}
+
+fn https_optional(name: &'static str) -> Result<Option<String>, ConfigError> {
+    let value = optional(name, String::new())?;
+    if value.is_empty() {
+        return Ok(None);
+    }
+    https_url(&value, name)?;
+    Ok(Some(value))
+}
+
+fn public_api_url() -> Result<Option<String>, ConfigError> {
+    https_optional("PUBLIC_API_URL")
+}
+
+fn integrations() -> Result<Integrations, ConfigError> {
+    let (email, app_url) = match optional("EMAIL_PROVIDER", "dev".to_owned())?.as_str() {
+        "dev" => (
+            Transport::Dev(Arc::new(DevMailbox::default())),
+            optional("PUBLIC_APP_URL", "http://localhost:5173".to_owned())?,
+        ),
+        "resend" => {
+            let app_url =
+                https_optional("PUBLIC_APP_URL")?.ok_or(ConfigError::Missing("PUBLIC_APP_URL"))?;
+            let key = Zeroizing::new(required("RESEND_API_KEY")?);
+            let provider = ResendEmail::new(&key, required("EMAIL_FROM")?)
+                .map_err(|_| ConfigError::Invalid("EMAIL_PROVIDER"))?;
+            (Transport::Resend(Arc::new(provider)), app_url)
+        }
+        _ => return Err(ConfigError::Invalid("EMAIL_PROVIDER")),
+    };
+    // Sin URL pública no hay avisos de Google: se sincroniza solo periódicamente.
+    let calendar = GoogleCalendarProvider::new(public_api_url()?)
+        .map_err(|_| ConfigError::Invalid("PUBLIC_API_URL"))?;
+    Ok(Integrations {
+        email,
+        app_url,
+        calendar: calendar.into(),
+        payment_return_url: https_optional("PAYMENT_RETURN_URL")?,
+    })
 }
 
 /// Sin secreto configurado se usa uno aleatorio: nadie puede firmar avisos desde fuera.
@@ -323,6 +376,7 @@ impl Config {
             Arc::clone(&files),
         );
         state.privacy = state.privacy.with_response_days(response_days);
+        state = state.with_integrations(integrations()?);
         state = state.with_http(HttpSettings {
             openapi_enabled: optional("OPENAPI_ENABLED", false)?,
             ..HttpSettings::default()
@@ -338,6 +392,7 @@ impl Config {
         Ok(Self {
             privacy_interval: seconds("PRIVACY_JOBS_INTERVAL_SECS", 15, 3_600)?,
             retention_interval: seconds("RETENTION_INTERVAL_SECS", 86_400, 86_400)?,
+            outbox_interval: seconds("OUTBOX_INTERVAL_SECS", 5, 3_600)?,
             storage: files,
             storage_bind,
             allowed_origins,

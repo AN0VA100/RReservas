@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT b.id FROM booking_allocations a\n           JOIN bookings b ON b.tenant_id = a.tenant_id AND b.id = a.booking_id\n          WHERE a.tenant_id = $1 AND a.holds_slot AND b.status IN ('confirmed', 'checked_in')\n            AND a.blocked_range && tstzrange($2, $3)\n            AND ($4::uuid IS NULL OR a.resource_id = $4)\n          ORDER BY b.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1579dd313bec5be14e04bdd77947d507d6edb82ea575f1d228715574708408df"
+}

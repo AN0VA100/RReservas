@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM external_busy_blocks WHERE tenant_id = $1 AND sync_state_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "93bc7360c7b593085c596bd35cdd66b6fb3bca78fc20ccde19f4b0afcf17d683"
+}

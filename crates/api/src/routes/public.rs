@@ -117,6 +117,7 @@ pub async fn availability(
             .sensitive_document
             .map(|d| document("sensitive_data_processing", d)),
     );
+    documents.push(document("operational_reminders", found.reminders_document));
     Ok(Json(AvailabilityResponse {
         timezone: found.timezone,
         slots: found
@@ -146,6 +147,8 @@ pub struct ConsentsBody {
     payment_non_refundable: Option<String>,
     age_18_plus: Option<String>,
     sensitive_data_processing: Option<String>,
+    /// Opcional: solo con él se envía el recordatorio de la hora.
+    operational_reminders: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -236,6 +239,7 @@ pub async fn create_booking(
             payment_non_refundable: body.consents.payment_non_refundable,
             age_18_plus: body.consents.age_18_plus,
             sensitive_data_processing: body.consents.sensitive_data_processing,
+            operational_reminders: body.consents.operational_reminders,
         },
         idempotency_key,
         meta: ClientMeta {

@@ -233,6 +233,7 @@ impl PaymentProvider for MercadoPagoCheckoutPro {
         let created: PreferenceCreated = parsed(&response)?;
         Ok(Checkout {
             redirect_url: created.init_point,
+            token_ws: None,
         })
     }
 

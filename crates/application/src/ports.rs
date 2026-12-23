@@ -206,6 +206,8 @@ pub struct CheckoutOrder {
 #[derive(Debug, Clone)]
 pub struct Checkout {
     pub redirect_url: String,
+    /// Webpay: el navegador llega a `redirect_url` con un `POST` que lleva `token_ws`.
+    pub token_ws: Option<String>,
 }
 
 /// Aviso ya autenticado. No se le cree nada más: el estado se consulta aparte.

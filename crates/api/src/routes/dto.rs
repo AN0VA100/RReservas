@@ -135,6 +135,9 @@ pub struct CheckoutResponse {
     payment_id: Uuid,
     amount_clp: i64,
     redirect_url: String,
+    /// Webpay: enviar el navegador a `redirect_url` con un formulario `POST` que lleve este
+    /// valor en el campo `token_ws`.
+    token_ws: Option<String>,
 }
 
 impl From<StartedCheckout> for CheckoutResponse {
@@ -143,6 +146,7 @@ impl From<StartedCheckout> for CheckoutResponse {
             payment_id: c.payment_id.as_uuid(),
             amount_clp: c.amount_clp,
             redirect_url: c.checkout.redirect_url,
+            token_ws: c.checkout.token_ws,
         }
     }
 }

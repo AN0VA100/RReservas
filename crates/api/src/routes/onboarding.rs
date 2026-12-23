@@ -294,10 +294,17 @@ pub async fn verify_integration(
     _step_up: RequireStepUp,
     Path(path): Path<(Uuid, String)>,
 ) -> Result<Json<IntegrationStatusView>, ApiError> {
-    let status = state
-        .onboarding
-        .verify_integration(&auth.principal, provider(&path.1)?)
-        .await?;
+    let status = match provider(&path.1)? {
+        IntegrationProvider::GoogleCalendar => {
+            state.sync.verify_integration(&auth.principal).await?
+        }
+        other => {
+            state
+                .onboarding
+                .verify_integration(&auth.principal, other)
+                .await?
+        }
+    };
     Ok(Json(IntegrationStatusView {
         status: status.as_str(),
     }))

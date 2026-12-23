@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE calendar_sync_states\n                SET watch_channel_id = $3, watch_token_hash = $4, watch_resource_id = NULL,\n                    watch_expires_at = NULL\n              WHERE tenant_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bd96e4d01ee6f0e780c981a672ac888bcd58a26101ac935cf222fefffaf25e17"
+}

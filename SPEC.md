@@ -343,6 +343,12 @@ El perfil y el checklist usan `CatalogWrite` (`owner`/`admin`).
 - Trigger `app.retention_bounds`: un local no supera el `max_allowed_days` global. Siembra las políticas globales de §8.
 - `app.tenants_for_retention()` y `app.tenants_with_privacy_work()` (`SECURITY DEFINER`).
 
+### `0012_integrations_outbox.sql`
+- `bookings.manage_token_enc`: el token del enlace de gestión cifrado con la clave del titular, para incluir el enlace en los correos; la supresión ARSOP lo nulifica.
+- `bookings.external_calendar_state_id`: calendario donde se publicó el evento de la cita.
+- Únicos parciales en `calendar_sync_states`: un calendario general por local y uno por recurso.
+- `app.tenants_with_outbox_work(text[])` y `app.tenants_with_calendars()` (`SECURITY DEFINER`).
+
 ---
 
 ## 8. Privacidad por Diseño (Ley N° 21.719)
@@ -385,6 +391,12 @@ El perfil y el checklist usan `CatalogWrite` (`owner`/`admin`).
 - **Admin/Staff (`/admin/tenants/:tid`, `aud='staff'`, `RequirePermission`):** `profile`, `dpa/accept`, `publish-checklist`, `publish`, `members`, `resources`, `services`, `addons`, `availability-rules`, `blackouts`, `integrations/:provider` (+ `verify`), `bookings` (`approve|reject|check-in|complete|no-show|cancel-by-tenant|reschedule|sensitive-notes`), `reschedule-requests` (`approve|reject`), `payments`, `refunds` (`mark-processed`), `customers` (+ `export`), `break-glass` (+ `revoke`; el `owner` aprueba con Step-Up MFA), `audit-events`, `privacy/requests` (`PATCH :rid`, `POST :rid/execute`, `GET :rid/export`), `privacy/retention` (`GET|PUT`), `bookings/:bid/attachments` (+ `/:aid`, URL de descarga).
 - **Plataforma (`/platform`, `aud='platform_admin'`, MFA):** `break-glass` (+ `revoke`; sin aprobación del `owner`, exige `legal_order_ref`), `incidents`, `processors`, `tenants/:tid/suspend`.
 - **Webhooks & Salud:** `/webhooks/mock/:tenant_id` (desarrollo), `/webhooks/mercadopago/:tenant_id`, `/webhooks/webpay/:tenant_id/return`, `/webhooks/whatsapp`, `/webhooks/google-calendar/:tenant_id`, `/health/live`, `/health/ready`.
+
+### Correo, Webpay y Google Calendar (decisiones de la Fase 8)
+- **Outbox:** un hecho del negocio se reparte en trabajos propios (correo, calendario) con `dedupe_key` determinista. Entrega *al menos una vez*; espera exponencial (30 s, tope 1 h) y `dead_letter` al agotar `max_attempts` o ante un error definitivo.
+- **Correo:** `EMAIL_PROVIDER=dev|resend`. Recordatorio 24 h antes, solo con el consentimiento opcional `operational_reminders` (casilla no premarcada).
+- **Webpay:** credenciales por local `commerce_code` + `api_key`. `CheckoutResponse.token_ws` se envía por `POST` a `redirect_url`. Un retorno con `TBK_TOKEN` o `TBK_ORDEN_COMPRA` nunca confirma. Una sola pasarela activa por despliegue (`PAYMENT_PROVIDER`).
+- **Google Calendar:** credenciales por local `client_id`, `client_secret`, `refresh_token`. Un calendario por profesional más uno general (sin recurso, bloquea todo el local): `GET|POST /admin/tenants/:tid/integrations/google_calendar/calendars` y `DELETE .../:id` (`integrations:write` + Step-Up). Sin `PUBLIC_API_URL` no hay avisos `watch`; se sincroniza cada 15 minutos.
 
 ---
 

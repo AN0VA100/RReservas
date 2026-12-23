@@ -740,9 +740,9 @@ impl BookingTx for PgBookingTx {
                  guest_email_enc, guest_email_bidx, guest_phone_e164_enc, guest_phone_bidx,
                  channel, service_id, requested_start_at, requested_end_at, total_price_clp,
                  deposit_amount_clp, amount_due_now_clp, payment_mode, status, hold_expires_at,
-                 manage_token_hash, customer_notes_enc, idempotency_key)
+                 manage_token_hash, customer_notes_enc, idempotency_key, manage_token_enc)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'web', $10, $11, $12, $13, $14, $15,
-                 $16, $17, $18, $19, $20, $21)",
+                 $16, $17, $18, $19, $20, $21, $22)",
             b.id.as_uuid(),
             b.tenant_id.as_uuid(),
             b.customer_id.map(CustomerId::as_uuid),
@@ -764,6 +764,7 @@ impl BookingTx for PgBookingTx {
             &b.manage_token_hash[..],
             b.customer_notes_enc,
             b.idempotency_key,
+            b.manage_token_enc,
         )
         .execute(&mut *self.tx)
         .await

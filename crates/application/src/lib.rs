@@ -11,7 +11,9 @@ pub mod catalog;
 pub mod directory;
 pub mod error;
 pub mod expiry;
+pub mod notifications;
 pub mod onboarding;
+pub mod outbox;
 pub mod payment_ports;
 pub mod payments;
 pub mod ports;
@@ -20,5 +22,6 @@ pub mod privacy_ports;
 pub mod reschedule;
 pub mod self_service;
 pub mod storage;
+pub mod sync;
 
 pub use error::{AppError, InfraError};

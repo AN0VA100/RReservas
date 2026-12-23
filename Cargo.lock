@@ -1671,6 +1671,7 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "totp-rs",
+ "tracing",
  "url",
  "uuid",
  "webauthn-rs",

@@ -1,0 +1,307 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.status, b.requested_start_at AS \"start: jiff_sqlx::Timestamp\",\n                      b.requested_end_at AS \"end: jiff_sqlx::Timestamp\",\n                      t.name AS tenant_name, t.address, t.commune, t.timezone,\n                      (SELECT i.name_snapshot FROM booking_items i\n                        WHERE i.tenant_id = b.tenant_id AND i.booking_id = b.id\n                          AND i.item_type = 'base_service' LIMIT 1) AS \"service_name?\",\n                      b.guest_email_enc, b.manage_token_enc,\n                      sk.id AS subject_key_id, sk.scope_type AS subject_scope,\n                      sk.scope_id AS subject_scope_id, sk.kek_version AS subject_kek,\n                      sk.algorithm AS subject_algorithm, sk.wrapped_dek AS subject_wrapped,\n                      a.id AS \"account_id?\", a.email_enc AS \"account_email?\",\n                      ak.id AS \"account_key_id?\", ak.scope_type AS \"account_scope?\",\n                      ak.scope_id AS \"account_scope_id?\", ak.kek_version AS \"account_kek?\",\n                      ak.algorithm AS \"account_algorithm?\", ak.wrapped_dek AS \"account_wrapped?\",\n                      EXISTS (SELECT 1 FROM privacy_consents p\n                               WHERE p.tenant_id = b.tenant_id AND p.booking_id = b.id\n                                 AND p.purpose = 'operational_reminders' AND p.granted\n                                 AND NOT EXISTS (SELECT 1 FROM privacy_consents r\n                                                  WHERE r.supersedes_id = p.id)) AS \"reminders!\"\n                 FROM bookings b\n                 JOIN tenants t ON t.id = b.tenant_id\n                 JOIN encryption_keys sk ON sk.id = b.subject_key_id\n                 LEFT JOIN customers c ON c.id = b.customer_id\n                 LEFT JOIN accounts a ON a.id = c.account_id AND a.status = 'active'\n                 LEFT JOIN encryption_keys ak ON ak.id = a.key_id\n                WHERE b.tenant_id = $1 AND b.id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "start: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "requested_start_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "end: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "requested_end_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "tenant_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "address",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "address"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "commune",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "commune"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "timezone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "timezone"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "service_name?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "guest_email_enc",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "guest_email_enc"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "manage_token_enc",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "manage_token_enc"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "subject_key_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "subject_scope",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "scope_type"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "subject_scope_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "scope_id"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "subject_kek",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "kek_version"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "subject_algorithm",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "algorithm"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "subject_wrapped",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "wrapped_dek"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "account_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "account_email?",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "email_enc"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "account_key_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "account_scope?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "scope_type"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "account_scope_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "scope_id"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "account_kek?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "kek_version"
+          }
+        }
+      },
+      {
+        "ordinal": 22,
+        "name": "account_algorithm?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "algorithm"
+          }
+        }
+      },
+      {
+        "ordinal": 23,
+        "name": "account_wrapped?",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "wrapped_dek"
+          }
+        }
+      },
+      {
+        "ordinal": 24,
+        "name": "reminders!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "9f15566b6d26efab42e1ad3628c55d2b3b4ff897c599cc19499ca074a4c964b0"
+}

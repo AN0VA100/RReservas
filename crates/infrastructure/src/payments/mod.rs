@@ -2,6 +2,7 @@
 
 pub mod mercadopago;
 pub mod mock;
+pub mod webpay;
 
 use std::sync::Arc;
 
@@ -14,13 +15,16 @@ use application::{
 };
 use domain::Clp;
 
-use self::{mercadopago::MercadoPagoCheckoutPro, mock::MockPaymentProvider};
+use self::{
+    mercadopago::MercadoPagoCheckoutPro, mock::MockPaymentProvider, webpay::TransbankWebpayPlus,
+};
 
 /// El proveedor activo en este despliegue (`PAYMENT_PROVIDER`).
 #[derive(Clone)]
 pub enum Gateway {
     Mock(Arc<MockPaymentProvider>),
     MercadoPago(Arc<MercadoPagoCheckoutPro>),
+    Webpay(Arc<TransbankWebpayPlus>),
 }
 
 impl From<Arc<MockPaymentProvider>> for Gateway {
@@ -35,11 +39,18 @@ impl From<MercadoPagoCheckoutPro> for Gateway {
     }
 }
 
+impl From<TransbankWebpayPlus> for Gateway {
+    fn from(provider: TransbankWebpayPlus) -> Self {
+        Self::Webpay(Arc::new(provider))
+    }
+}
+
 macro_rules! delegate {
     ($self:ident, $provider:ident => $call:expr) => {
         match $self {
             Gateway::Mock($provider) => $call,
             Gateway::MercadoPago($provider) => $call,
+            Gateway::Webpay($provider) => $call,
         }
     };
 }

@@ -20,11 +20,13 @@ use application::{
     catalog::CatalogService,
     directory::DirectoryService,
     expiry::HoldExpiry,
+    notifications::NotificationService,
     onboarding::OnboardingService,
     payments::PaymentService,
     privacy::PrivacyService,
     reschedule::RescheduleService,
     self_service::SelfService,
+    sync::SyncService,
 };
 use axum::{
     Router,
@@ -34,15 +36,29 @@ use axum::{
 };
 use domain::types::Audience;
 use infrastructure::{
-    booking_store::PgBookingStore, break_glass_store::PgBreakGlassStore,
-    catalog_store::PgCatalogStore, directory_store::PgDirectoryStore, image::RasterSanitizer,
-    onboarding_store::PgOnboardingStore, payments::Gateway, storage::Storage, store::PgAuthStore,
+    booking_store::PgBookingStore,
+    break_glass_store::PgBreakGlassStore,
+    calendar::Calendar,
+    catalog_store::PgCatalogStore,
+    directory_store::PgDirectoryStore,
+    email::{TemplatedMailer, Transport, dev::DevMailbox},
+    image::RasterSanitizer,
+    notification_store::PgNotificationStore,
+    onboarding_store::PgOnboardingStore,
+    outbox_store::PgOutboxStore,
+    payments::Gateway,
+    storage::Storage,
+    store::PgAuthStore,
+    sync_store::PgSyncStore,
     toolkit::CryptoToolkit,
 };
 use jiff::SignedDuration;
 use sqlx::PgPool;
 
-use crate::http::{HttpSettings, Limiters, limited};
+use crate::{
+    http::{HttpSettings, Limiters, limited},
+    workers::outbox_dispatcher::OutboxDispatcher,
+};
 
 const BODY_LIMIT_BYTES: usize = 64 * 1024;
 const AUTH_BODY_LIMIT_BYTES: usize = 32 * 1024;
@@ -58,7 +74,67 @@ pub type Attachments = AttachmentService<PgBookingStore, CryptoToolkit, Storage,
 
 pub type Privacy = PrivacyService<PgBookingStore, CryptoToolkit, Storage>;
 
+pub type Notifications = NotificationService<
+    PgNotificationStore,
+    CryptoToolkit,
+    TemplatedMailer<Transport>,
+    PgOutboxStore,
+>;
+
+pub type Sync = SyncService<PgSyncStore, PgOnboardingStore, CryptoToolkit, Calendar, PgOutboxStore>;
+
+/// Lo que sale de este despliegue además de los pagos. Por defecto no sale nada: bandeja de
+/// desarrollo y sin calendario externo.
+pub struct Integrations {
+    pub email: Transport,
+    /// Base pública del frontend, para los enlaces de los correos.
+    pub app_url: String,
+    pub calendar: Calendar,
+    /// Página a la que vuelve el cliente tras pagar en Webpay.
+    pub payment_return_url: Option<String>,
+}
+
+impl Default for Integrations {
+    fn default() -> Self {
+        Self {
+            email: Transport::Dev(Arc::new(DevMailbox::default())),
+            app_url: "http://localhost:5173".to_owned(),
+            calendar: Calendar::Disabled,
+            payment_return_url: None,
+        }
+    }
+}
+
+fn outbound(
+    pool: &PgPool,
+    tools: &Arc<CryptoToolkit>,
+    email: Transport,
+    app_url: String,
+    calendar: Calendar,
+) -> (Notifications, Sync) {
+    let outbox = Arc::new(PgOutboxStore::new(pool.clone()));
+    (
+        NotificationService::new(
+            Arc::new(PgNotificationStore::new(pool.clone())),
+            Arc::clone(tools),
+            Arc::new(TemplatedMailer::new(email, app_url)),
+            Arc::clone(&outbox),
+        ),
+        SyncService::new(
+            Arc::new(PgSyncStore::new(pool.clone())),
+            Arc::new(PgOnboardingStore::new(pool.clone())),
+            Arc::clone(tools),
+            Arc::new(calendar),
+            outbox,
+        ),
+    )
+}
+
 pub struct AppState {
+    pub notifications: Notifications,
+    pub sync: Sync,
+    pub payment_return_url: Option<String>,
+    tools: Arc<CryptoToolkit>,
     pub attachments: Attachments,
     pub privacy: Privacy,
     pub availability: AvailabilityProjector<PgBookingStore>,
@@ -102,7 +178,19 @@ impl AppState {
         let dpa = documents.dpa.clone();
         let payment_provider = Arc::new(payment_provider.into());
         let http = HttpSettings::default();
+        let defaults = Integrations::default();
+        let (notifications, sync) = outbound(
+            &pool,
+            &tools,
+            defaults.email,
+            defaults.app_url,
+            defaults.calendar,
+        );
         Self {
+            notifications,
+            sync,
+            payment_return_url: defaults.payment_return_url,
+            tools: Arc::clone(&tools),
             pool: pool.clone(),
             http,
             limiters: Limiters::new(http.rate),
@@ -138,6 +226,30 @@ impl AppState {
         }
     }
 
+    /// Conecta los proveedores de correo y calendario.
+    #[must_use]
+    pub fn with_integrations(mut self, integrations: Integrations) -> Self {
+        (self.notifications, self.sync) = outbound(
+            &self.pool,
+            &self.tools,
+            integrations.email,
+            integrations.app_url,
+            integrations.calendar,
+        );
+        self.payment_return_url = integrations.payment_return_url;
+        self
+    }
+
+    /// El despachador de `outbox_jobs` sobre estos servicios.
+    #[must_use]
+    pub fn dispatcher(&self) -> OutboxDispatcher {
+        OutboxDispatcher::new(
+            Arc::new(PgOutboxStore::new(self.pool.clone())),
+            self.notifications.clone(),
+            self.sync.clone(),
+        )
+    }
+
     /// Sustituye los límites de peticiones y la publicación de OpenAPI.
     #[must_use]
     pub fn with_http(mut self, settings: HttpSettings) -> Self {
@@ -168,6 +280,7 @@ impl Default for Zones {
                 .merge(routes::onboarding::admin())
                 .merge(routes::admin_catalog::router())
                 .merge(routes::admin_bookings::router())
+                .merge(routes::calendars::admin())
                 .merge(routes::attachments::admin())
                 .merge(routes::privacy::admin()),
             platform: routes::break_glass::platform().merge(routes::privacy::platform()),
@@ -211,6 +324,7 @@ pub fn router(state: SharedState, zones: Zones) -> Router {
         .merge(limited(manage, &limits.manage))
         .merge(routes::onboarding::signup())
         .merge(routes::webhooks::router())
+        .merge(limited(routes::webhooks::webpay(), &limits.manage))
         .merge(routes::system::health())
         .nest("/me", guard(&state, me, Audience::Customer))
         .nest("/admin", guard(&state, admin, Audience::Staff))

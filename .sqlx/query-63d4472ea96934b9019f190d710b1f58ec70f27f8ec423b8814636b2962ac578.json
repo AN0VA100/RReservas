@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO outbox_jobs AS j (id, tenant_id, job_type, dedupe_key, payload, status,\n                 run_at) VALUES ($1, $2, $3, $4, $5, 'pending', now())\n             ON CONFLICT (dedupe_key) DO UPDATE SET\n                 status = 'pending', attempts = 0, run_at = now(), locked_at = NULL,\n                 locked_by = NULL, last_error = NULL, updated_at = now()\n             WHERE NOT $6 OR j.status IN ('done', 'dead_letter')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "63d4472ea96934b9019f190d710b1f58ec70f27f8ec423b8814636b2962ac578"
+}

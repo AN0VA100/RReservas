@@ -119,6 +119,8 @@ pub struct NewBooking {
     pub status: BookingStatus,
     pub hold_expires_at: Option<Timestamp>,
     pub manage_token_hash: [u8; 32],
+    /// Copia cifrada del token, solo para escribirlo en los correos.
+    pub manage_token_enc: Option<Vec<u8>>,
     pub customer_notes_enc: Option<Vec<u8>>,
     pub idempotency_key: String,
 }

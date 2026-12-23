@@ -647,7 +647,7 @@ impl PrivacyTx for PgBookingTx {
             "UPDATE bookings
                 SET guest_name_enc = NULL, guest_email_enc = NULL, guest_email_bidx = NULL,
                     guest_phone_e164_enc = NULL, guest_phone_bidx = NULL,
-                    customer_notes_enc = NULL,
+                    customer_notes_enc = NULL, manage_token_enc = NULL,
                     manage_token_hash = CASE WHEN $2 THEN digest(gen_random_bytes(32), 'sha256')
                                              ELSE manage_token_hash END,
                     updated_at = CASE WHEN $2 THEN now() ELSE updated_at END

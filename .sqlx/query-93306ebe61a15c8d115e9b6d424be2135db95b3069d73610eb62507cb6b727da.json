@@ -1,0 +1,84 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.status, b.requested_start_at AS \"start: jiff_sqlx::Timestamp\",\n                      b.requested_end_at AS \"end: jiff_sqlx::Timestamp\",\n                      b.external_calendar_event_id, b.external_calendar_state_id,\n                      (SELECT i.name_snapshot FROM booking_items i\n                        WHERE i.tenant_id = b.tenant_id AND i.booking_id = b.id\n                          AND i.item_type = 'base_service' LIMIT 1) AS \"service_name?\"\n                 FROM bookings b WHERE b.tenant_id = $1 AND b.id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "start: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "requested_start_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "end: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "requested_end_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "external_calendar_event_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "external_calendar_event_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "external_calendar_state_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "external_calendar_state_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "service_name?",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "93306ebe61a15c8d115e9b6d424be2135db95b3069d73610eb62507cb6b727da"
+}

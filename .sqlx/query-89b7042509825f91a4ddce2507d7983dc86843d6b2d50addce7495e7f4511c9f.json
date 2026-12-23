@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE calendar_sync_states SET sync_token = $3, last_synced_at = now()\n              WHERE tenant_id = $1 AND id = $2 AND sync_token IS NOT DISTINCT FROM $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "89b7042509825f91a4ddce2507d7983dc86843d6b2d50addce7495e7f4511c9f"
+}
