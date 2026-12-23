@@ -1,0 +1,15 @@
+# /etc/systemd/system/booking-backup.service — la lanza booking-backup.timer.
+# Variables (RCLONE_REMOTE, AGE_RECIPIENTS_FILE...) en /etc/booking-api/backup.env, modo 0600.
+# Un fallo queda en `systemctl --failed`: conviene agregar OnFailure= con el aviso que se use.
+[Unit]
+Description=Copia cifrada de la base de reservas
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=postgres
+EnvironmentFile=/etc/booking-api/backup.env
+ExecStart=/opt/booking-api/deploy/backup_postgres.sh
+ExecStart=/opt/booking-api/deploy/export_suppressions.sh
+NoNewPrivileges=true
+PrivateTmp=true

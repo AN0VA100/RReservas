@@ -1,0 +1,11 @@
+# systemctl enable --now booking-backup.timer
+[Unit]
+Description=Copia diaria de la base de reservas
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

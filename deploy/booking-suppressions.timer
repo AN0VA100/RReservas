@@ -1,0 +1,10 @@
+# systemctl enable --now booking-suppressions.timer
+[Unit]
+Description=Registro externo de supresiones, cada hora
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target
