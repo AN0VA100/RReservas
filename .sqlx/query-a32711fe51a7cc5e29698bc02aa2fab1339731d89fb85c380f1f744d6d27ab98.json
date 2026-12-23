@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE services SET name = $3, description = $4, duration_mode = $5,\n                         min_duration_min = $6, max_duration_min = $7, step_min = $8,\n                         buffer_before_min = $9, buffer_after_min = $10, price_clp = $11,\n                         deposit_type = $12, deposit_value = $13, allow_full_payment = $14,\n                         requires_approval = $15, requires_age_consent = $16,\n                         allows_reference_images = $17, max_reference_images = $18,\n                         may_collect_sensitive_data = $19, is_active = $20\n                      WHERE tenant_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int8",
+        "Text",
+        "Int8",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Int4",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a32711fe51a7cc5e29698bc02aa2fab1339731d89fb85c380f1f744d6d27ab98"
+}

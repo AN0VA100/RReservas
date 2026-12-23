@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO booking_items (id, tenant_id, booking_id, item_type, source_id,\n                     name_snapshot, duration_delta_min, price_delta_clp)\n                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Text",
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3df5998e36c89ef77d190b270200e569b4792f6af9bfee68ca4377e8b1910948"
+}

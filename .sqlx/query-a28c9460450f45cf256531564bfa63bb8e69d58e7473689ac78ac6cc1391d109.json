@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE reschedule_requests\n                SET status = 'rejected', reviewed_by_member_id = $3, reviewed_at = now()\n              WHERE tenant_id = $1 AND booking_id = $2 AND status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a28c9460450f45cf256531564bfa63bb8e69d58e7473689ac78ac6cc1391d109"
+}

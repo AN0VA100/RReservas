@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, name, duration_delta_min, price_delta_clp FROM service_addons\n              WHERE tenant_id = $1 AND service_id = $2 AND is_active",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "service_addons",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "service_addons",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "duration_delta_min",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "service_addons",
+            "name": "duration_delta_min"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "price_delta_clp",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "service_addons",
+            "name": "price_delta_clp"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "367c38db6efb197c94b64a99229c5553acfea67c7cb26e81be326a745d55f395"
+}

@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE blackouts SET resource_id = $3, blocked_range = tstzrange($4, $5),\n                            reason = $6 WHERE tenant_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6c48cb4040a7344c327cf55deb93f248a8f0f7ae647dbac781620336ae217bf1"
+}

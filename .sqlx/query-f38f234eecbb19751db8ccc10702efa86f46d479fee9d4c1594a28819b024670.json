@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT recovery_hashes FROM mfa_factors\n              WHERE account_id = $1 AND factor_type = 'recovery_code_set' FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "recovery_hashes",
+        "type_info": "ByteaArray",
+        "origin": {
+          "Table": {
+            "table": "mfa_factors",
+            "name": "recovery_hashes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "f38f234eecbb19751db8ccc10702efa86f46d479fee9d4c1594a28819b024670"
+}

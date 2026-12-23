@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO break_glass_grants (id, platform_admin_account_id, tenant_id,\n                 ticket_ref, reason, approved_by_owner_id, legal_order_ref, scopes, starts_at,\n                 expires_at)\n             SELECT $1, $2, t.id, $4, $5, $6, $7, $8, $9, $10\n               FROM tenants t\n              WHERE t.id = $3 AND EXISTS (SELECT 1 FROM platform_admins p\n                     WHERE p.account_id = $2 AND p.status = 'active')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Text",
+        "TextArray",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "84c3b9fcd43939cb099b9bb931afb4adc39790a694c87dc7edfa50f28e36a3bb"
+}

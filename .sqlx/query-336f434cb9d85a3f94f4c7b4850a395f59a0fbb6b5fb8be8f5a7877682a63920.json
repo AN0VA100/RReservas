@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT resource_id, rule_type AS \"rule_type!\", day_of_week AS \"day_of_week!\",\n                      local_start AS \"local_start!: jiff_sqlx::Time\",\n                      local_end AS \"local_end!: jiff_sqlx::Time\",\n                      valid_from AS \"valid_from: jiff_sqlx::Date\",\n                      valid_until AS \"valid_until: jiff_sqlx::Date\"\n                 FROM public_agenda_rules($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "resource_id",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "rule_type!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "day_of_week!",
+        "type_info": "Int2",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "local_start!: jiff_sqlx::Time",
+        "type_info": "Time",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "local_end!: jiff_sqlx::Time",
+        "type_info": "Time",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "valid_from: jiff_sqlx::Date",
+        "type_info": "Date",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "valid_until: jiff_sqlx::Date",
+        "type_info": "Date",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "336f434cb9d85a3f94f4c7b4850a395f59a0fbb6b5fb8be8f5a7877682a63920"
+}

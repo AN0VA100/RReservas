@@ -1,0 +1,16 @@
+[package]
+name = "application"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+domain.workspace = true
+jiff = "1"
+serde_json = "1"
+thiserror = "2"
+uuid = "1"
+zeroize = "1"

@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO booking_sensitive_notes (id, tenant_id, booking_id, key_id, content_enc,\n                 created_by_account_id) VALUES ($1, $2, $3, $4, $5, $6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8079fdb965dfebd3f0916b75cf378e91142b9f2d3181049345ca262ffa3b18ad"
+}

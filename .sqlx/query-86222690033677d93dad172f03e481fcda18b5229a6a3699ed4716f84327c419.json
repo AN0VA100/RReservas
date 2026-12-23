@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE auth_sessions\n                SET amr = CASE WHEN $2 = ANY (amr) THEN amr ELSE array_append(amr, $2) END,\n                    auth_time = $3\n              WHERE family_id = (SELECT family_id FROM auth_sessions WHERE id = $1)\n                AND rotated_at IS NULL AND revoked_at IS NULL\n          RETURNING amr",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "amr",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "auth_sessions",
+            "name": "amr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "86222690033677d93dad172f03e481fcda18b5229a6a3699ed4716f84327c419"
+}

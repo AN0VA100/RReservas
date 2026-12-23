@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO audit_chain_heads (scope_key, tenant_id, last_seq, last_hash, updated_at)\n         VALUES ($1, $2, 0, $3, now()) ON CONFLICT (scope_key) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c1148a7eced3b5ddeb8dadbf3699bf6c9d11519f9d5f96ceb1c83e0f6ffd80bf"
+}

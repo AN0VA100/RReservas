@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE bookings\n                SET status = $3, hold_expires_at = $4,\n                    approved_by_member_id = COALESCE($5, approved_by_member_id),\n                    requested_start_at = $6, requested_end_at = $7, updated_at = now()\n              WHERE tenant_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7fee0448ede81aa2e2847c7d344531a2c757432c2213d782ec77c4f4c6100ed8"
+}

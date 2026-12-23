@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE mfa_factors SET recovery_hashes = $2\n              WHERE account_id = $1 AND factor_type = 'recovery_code_set'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "ByteaArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a415ecf6bb476c6c3a0aa25fd3d8405db97351578f978e5d49826741afd1d2e4"
+}

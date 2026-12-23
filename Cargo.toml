@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["crates/domain", "crates/application", "crates/infrastructure", "crates/api"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[workspace.dependencies]
+domain = { path = "crates/domain", version = "0.1.0" }
+application = { path = "crates/application", version = "0.1.0" }
+infrastructure = { path = "crates/infrastructure", version = "0.1.0" }

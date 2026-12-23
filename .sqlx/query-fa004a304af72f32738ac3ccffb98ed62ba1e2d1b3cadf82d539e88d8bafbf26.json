@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO booking_consents (id, tenant_id, booking_id, consent_type,\n                 document_version, statement_text_sha256, key_id, accepted_by_name_enc,\n                 client_ip_enc, user_agent_enc, declared_at)\n             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Bytea",
+        "Uuid",
+        "Bytea",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fa004a304af72f32738ac3ccffb98ed62ba1e2d1b3cadf82d539e88d8bafbf26"
+}

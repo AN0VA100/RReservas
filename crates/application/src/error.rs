@@ -1,0 +1,40 @@
+use domain::{DomainError, rbac::AccessError};
+use thiserror::Error;
+
+/// Fallo de un adaptador. El texto es un código técnico: nunca datos del usuario.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("fallo de infraestructura: {0}")]
+pub struct InfraError(pub String);
+
+#[derive(Debug, Error)]
+pub enum AppError {
+    /// Mensaje genérico a propósito: no revela si la cuenta existe.
+    #[error("credenciales inválidas")]
+    InvalidCredentials,
+    #[error("sesión inválida o expirada")]
+    InvalidSession,
+    #[error("demasiados intentos; espera unos minutos")]
+    TooManyAttempts,
+    #[error("ya existe")]
+    Conflict,
+    #[error("no es posible reservar en este local")]
+    BookingNotAllowed,
+    #[error("la hora ya no está disponible")]
+    SlotTaken,
+    #[error("la clave de idempotencia ya fue usada")]
+    DuplicateIdempotencyKey,
+    #[error("ya hay una solicitud de reagendamiento pendiente")]
+    PendingRescheduleExists,
+    #[error("falta aceptar el consentimiento {0}")]
+    ConsentRequired(&'static str),
+    #[error("no encontrado")]
+    NotFound,
+    #[error("entrada inválida: {0}")]
+    InvalidInput(&'static str),
+    #[error(transparent)]
+    Access(#[from] AccessError),
+    #[error(transparent)]
+    Domain(#[from] DomainError),
+    #[error(transparent)]
+    Infra(#[from] InfraError),
+}

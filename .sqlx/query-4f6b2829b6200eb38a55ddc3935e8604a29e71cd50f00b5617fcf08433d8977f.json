@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO blackouts (id, tenant_id, resource_id, blocked_range, reason,\n                         created_by_member_id) VALUES ($1, $2, $3, tstzrange($4, $5), $6, $7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4f6b2829b6200eb38a55ddc3935e8604a29e71cd50f00b5617fcf08433d8977f"
+}

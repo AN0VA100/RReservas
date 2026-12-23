@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO auth_sessions (id, account_id, family_id, refresh_token_hash, audience,\n             active_tenant_id, user_agent_hash, amr, auth_time, expires_at)\n         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Text",
+        "Uuid",
+        "Bytea",
+        "TextArray",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4984081eec4b7ff6ae8836de0f025aa0fb24cab1514cea76a18442bcf7c74770"
+}

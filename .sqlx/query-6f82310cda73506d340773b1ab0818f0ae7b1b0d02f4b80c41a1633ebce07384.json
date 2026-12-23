@@ -1,0 +1,104 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.resource_id, r.assigned_member_id AS \"assigned_member_id?\",\n                      a.allocation_mode, a.seats_reserved, a.released_reason,\n                      lower(a.service_range) AS \"service_from!: jiff_sqlx::Timestamp\",\n                      upper(a.service_range) AS \"service_to!: jiff_sqlx::Timestamp\",\n                      lower(a.blocked_range) AS \"blocked_from!: jiff_sqlx::Timestamp\",\n                      upper(a.blocked_range) AS \"blocked_to!: jiff_sqlx::Timestamp\"\n                 FROM booking_allocations a\n                 LEFT JOIN resources r ON r.tenant_id = a.tenant_id AND r.id = a.resource_id\n                WHERE a.booking_id = $1\n                ORDER BY a.resource_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "resource_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "booking_allocations",
+            "name": "resource_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "assigned_member_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "resources",
+            "name": "assigned_member_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "allocation_mode",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "booking_allocations",
+            "name": "allocation_mode"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "seats_reserved",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "booking_allocations",
+            "name": "seats_reserved"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "released_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "booking_allocations",
+            "name": "released_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "service_from!: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "service_to!: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "blocked_from!: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "blocked_to!: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      true,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "6f82310cda73506d340773b1ab0818f0ae7b1b0d02f4b80c41a1633ebce07384"
+}

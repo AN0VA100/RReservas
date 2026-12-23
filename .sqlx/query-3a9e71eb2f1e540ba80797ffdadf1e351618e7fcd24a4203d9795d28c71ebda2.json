@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE booking_allocations\n                SET holds_slot = false, released_at = now(), released_reason = 'rescheduled'\n              WHERE tenant_id = $1 AND booking_id = $2 AND released_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3a9e71eb2f1e540ba80797ffdadf1e351618e7fcd24a4203d9795d28c71ebda2"
+}

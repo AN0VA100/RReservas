@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE audit_chain_heads SET last_seq = $2, last_hash = $3, updated_at = now()\n          WHERE scope_key = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b27b379e00875a74e666c0599cb4120c505f1af4271dbedb8c00ff3fb2c09fd2"
+}

@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE break_glass_grants SET revoked_at = now()\n              WHERE id = $1 AND revoked_at IS NULL\n                AND ($2::uuid IS NULL OR platform_admin_account_id = $2)\n                AND ($3::uuid IS NULL OR tenant_id = $3)\n          RETURNING tenant_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "break_glass_grants",
+            "name": "tenant_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3a08d7cac0e142b1c8ca7a4c0e36fe321fc3d1ec39b5569f8bb3c63d9eb62e31"
+}

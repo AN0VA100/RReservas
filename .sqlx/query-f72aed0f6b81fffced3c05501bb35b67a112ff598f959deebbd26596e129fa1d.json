@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE booking_allocations SET holds_slot = true\n              WHERE tenant_id = $1 AND booking_id = $2 AND released_at IS NULL AND NOT holds_slot",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f72aed0f6b81fffced3c05501bb35b67a112ff598f959deebbd26596e129fa1d"
+}

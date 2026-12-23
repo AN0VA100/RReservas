@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO reschedule_requests (id, tenant_id, booking_id, origin,\n                 proposed_start_at, proposed_end_at, proposed_resource_ids, reason, status,\n                 requested_by_customer_id, requested_by_member_id, reviewed_by_member_id,\n                 reviewed_at)\n             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,\n                 CASE WHEN $12::uuid IS NULL THEN NULL ELSE now() END)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "UuidArray",
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4084be1f0b90dd3a4970c43df4380e69e49b1f06116da677d0f0aee99f7805b1"
+}

@@ -1,0 +1,13 @@
+[package]
+name = "domain"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jiff = "1"
+thiserror = "2.0.24"
+uuid = { version = "1.30.0", features = ["v4"] }

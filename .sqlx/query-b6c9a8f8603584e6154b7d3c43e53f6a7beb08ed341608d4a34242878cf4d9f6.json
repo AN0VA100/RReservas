@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.auth_version, s.audience,\n                      (a.status = 'active' AND s.revoked_at IS NULL AND s.expires_at > now()\n                       AND (s.audience <> 'platform_admin' OR EXISTS (\n                            SELECT 1 FROM platform_admins p\n                             WHERE p.account_id = a.id AND p.status = 'active'))) AS \"live!\"\n                 FROM accounts a JOIN auth_sessions s ON s.account_id = a.id\n                WHERE a.id = $1 AND s.id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "auth_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "auth_version"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "audience",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth_sessions",
+            "name": "audience"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "live!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "b6c9a8f8603584e6154b7d3c43e53f6a7beb08ed341608d4a34242878cf4d9f6"
+}

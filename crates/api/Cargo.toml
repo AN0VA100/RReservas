@@ -1,0 +1,40 @@
+[package]
+name = "api"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+application.workspace = true
+axum = "0.8"
+base64 = "0.22"
+domain.workspace = true
+infrastructure.workspace = true
+jiff = "1"
+serde = "1"
+serde_json = "1"
+sha2 = "0.11"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres"] }
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+url = "2"
+utoipa = { version = "6", features = ["axum_extras", "uuid"] }
+uuid = "1"
+zeroize = "1"
+
+[dev-dependencies]
+aws-lc-rs = "1"
+base64 = "0.22"
+jiff = "1"
+serde_json = "1"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "uuid"] }
+totp-rs = "6"
+tower = { version = "0.5", features = ["util"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+webauthn-authenticator-rs = { version = "0.6", default-features = false, features = ["softpasskey"] }

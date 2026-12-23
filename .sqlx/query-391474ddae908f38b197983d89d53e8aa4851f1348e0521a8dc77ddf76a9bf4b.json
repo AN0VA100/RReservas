@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT timezone, default_buffer_before_min, default_buffer_after_min,\n                    default_hold_minutes, approval_payment_ttl_hours\n               FROM tenants WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "timezone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "timezone"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "default_buffer_before_min",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "default_buffer_before_min"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "default_buffer_after_min",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "default_buffer_after_min"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "default_hold_minutes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "default_hold_minutes"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "approval_payment_ttl_hours",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tenants",
+            "name": "approval_payment_ttl_hours"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "391474ddae908f38b197983d89d53e8aa4851f1348e0521a8dc77ddf76a9bf4b"
+}

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO availability_rules (id, tenant_id, resource_id, rule_type, day_of_week,\n                 local_start, local_end, valid_from, valid_until, is_active)\n             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int2",
+        "Time",
+        "Time",
+        "Date",
+        "Date",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "25a216fbcc126e0d9c86a45dc69c0d993ac5daf032c7eedaa238354cf7259b19"
+}

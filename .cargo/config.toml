@@ -1,0 +1,7 @@
+[build]
+jobs = 2
+
+# Enlazador mold (opcional, reduce memoria y tiempo de enlace).
+# Instálalo con `sudo pacman -S mold` y descomenta estas líneas:
+# [target.x86_64-unknown-linux-gnu]
+# rustflags = ["-C", "link-arg=-fuse-ld=mold"]

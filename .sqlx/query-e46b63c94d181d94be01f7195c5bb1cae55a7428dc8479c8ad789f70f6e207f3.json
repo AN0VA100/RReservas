@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE availability_rules SET resource_id = $3, rule_type = $4, day_of_week = $5,\n                    local_start = $6, local_end = $7, valid_from = $8, valid_until = $9,\n                    is_active = $10 WHERE tenant_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int2",
+        "Time",
+        "Time",
+        "Date",
+        "Date",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e46b63c94d181d94be01f7195c5bb1cae55a7428dc8479c8ad789f70f6e207f3"
+}

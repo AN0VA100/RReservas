@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO booking_allocations (id, tenant_id, booking_id, resource_id,\n                     allocation_mode, service_range, blocked_range, seats_reserved, holds_slot)\n                 VALUES ($1, $2, $3, $4, $5, tstzrange($6, $7), tstzrange($8, $9), $10, $11)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz",
+        "Int4",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "040b1ee2f42190693f3ddb703ee19ccf52b3f6aa8fe6e5dacaaf202ace2b8841"
+}

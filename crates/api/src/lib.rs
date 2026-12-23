@@ -1,0 +1,147 @@
+//! Adaptador HTTP: traduce peticiones a los servicios de `application`. Sin reglas de negocio.
+
+pub mod config;
+pub mod error;
+pub mod extract;
+pub mod openapi;
+mod routes;
+pub mod workers;
+
+use std::{sync::Arc, time::Instant};
+
+use application::{
+    auth::AuthService,
+    booking::{BookingService, LegalDocuments},
+    break_glass::BreakGlassService,
+    catalog::CatalogService,
+    expiry::HoldExpiry,
+    reschedule::RescheduleService,
+};
+use axum::{
+    Router,
+    extract::{DefaultBodyLimit, MatchedPath, Request},
+    middleware::{self, Next},
+    response::Response,
+};
+use domain::types::Audience;
+use infrastructure::{
+    booking_store::PgBookingStore, break_glass_store::PgBreakGlassStore,
+    catalog_store::PgCatalogStore, store::PgAuthStore, toolkit::CryptoToolkit,
+};
+use jiff::SignedDuration;
+use sqlx::PgPool;
+
+const BODY_LIMIT_BYTES: usize = 64 * 1024;
+
+pub type Auth = AuthService<PgAuthStore, CryptoToolkit>;
+
+pub struct AppState {
+    pub auth: Auth,
+    pub break_glass: BreakGlassService<PgBreakGlassStore>,
+    /// Orígenes aceptados en mutaciones con cookie (CSRF).
+    pub allowed_origins: Vec<String>,
+    pub bookings: BookingService<PgBookingStore, CryptoToolkit>,
+    pub reschedules: RescheduleService<PgBookingStore>,
+    pub catalog: CatalogService<PgCatalogStore>,
+    pub hold_expiry: HoldExpiry<PgBookingStore>,
+}
+
+impl AppState {
+    /// Arma los servicios sobre un mismo *pool* de `app_runtime`.
+    #[must_use]
+    pub fn new(
+        pool: PgPool,
+        auth_store: PgAuthStore,
+        tools: CryptoToolkit,
+        refresh_ttl: SignedDuration,
+        documents: LegalDocuments,
+        allowed_origins: Vec<String>,
+    ) -> Self {
+        let tools = Arc::new(tools);
+        let bookings = Arc::new(PgBookingStore::new(pool.clone()));
+        Self {
+            auth: AuthService::new(Arc::new(auth_store), Arc::clone(&tools), refresh_ttl),
+            break_glass: BreakGlassService::new(Arc::new(PgBreakGlassStore::new(pool.clone()))),
+            allowed_origins,
+            bookings: BookingService::new(Arc::clone(&bookings), tools, documents),
+            reschedules: RescheduleService::new(Arc::clone(&bookings)),
+            catalog: CatalogService::new(Arc::new(PgCatalogStore::new(pool))),
+            hold_expiry: HoldExpiry::new(bookings),
+        }
+    }
+}
+
+pub type SharedState = Arc<AppState>;
+
+/// Rutas de cada zona. Toda ruta de una zona queda tras su guardia de audiencia.
+pub struct Zones {
+    /// Bajo `/api/v1/me`: solo `aud = customer`.
+    pub me: Router<SharedState>,
+    /// Bajo `/api/v1/admin`: solo `aud = staff`.
+    pub admin: Router<SharedState>,
+    /// Bajo `/api/v1/platform`: solo `aud = platform_admin`.
+    pub platform: Router<SharedState>,
+}
+
+impl Default for Zones {
+    fn default() -> Self {
+        Self {
+            me: Router::new(),
+            admin: routes::break_glass::admin()
+                .merge(routes::admin_catalog::router())
+                .merge(routes::admin_bookings::router()),
+            platform: routes::break_glass::platform(),
+        }
+    }
+}
+
+fn guard(
+    state: &SharedState,
+    zone: Router<SharedState>,
+    audience: Audience,
+) -> Router<SharedState> {
+    // Una zona todavía sin rutas no admite `route_layer`.
+    if !zone.has_routes() {
+        return zone;
+    }
+    zone.route_layer(middleware::from_fn_with_state(
+        (Arc::clone(state), audience),
+        extract::audience_guard,
+    ))
+}
+
+pub fn router(state: SharedState, zones: Zones) -> Router {
+    let api = Router::new()
+        .nest("/auth", routes::auth::router())
+        .merge(routes::public::router())
+        .nest("/me", guard(&state, zones.me, Audience::Customer))
+        .nest("/admin", guard(&state, zones.admin, Audience::Staff))
+        .nest(
+            "/platform",
+            guard(&state, zones.platform, Audience::PlatformAdmin),
+        );
+    Router::new()
+        .nest("/api/v1", api)
+        .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
+        .layer(middleware::from_fn(access_log))
+        .with_state(state)
+}
+
+/// Registra la ruta declarada, nunca la URI: esta puede llevar tokens de gestión.
+async fn access_log(request: Request, next: Next) -> Response {
+    let started = Instant::now();
+    let method = request.method().clone();
+    let route = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map_or_else(|| "unmatched".to_owned(), |p| p.as_str().to_owned());
+    let response = next.run(request).await;
+    tracing::info!(
+        %method,
+        route,
+        status = response.status().as_u16(),
+        latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        "request"
+    );
+    response
+}

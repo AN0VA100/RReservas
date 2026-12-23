@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE resources SET public_name = $3, public_avatar_url = $4, max_capacity = $5,\n                    assigned_member_id = $6, is_active = $7\n              WHERE tenant_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Int4",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "15663d6f57f21a90bcea7a84dc4027cfb3dbeae4cb315ab5b321fbd375c8434f"
+}

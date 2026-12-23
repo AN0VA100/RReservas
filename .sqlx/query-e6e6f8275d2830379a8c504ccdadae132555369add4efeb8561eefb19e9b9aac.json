@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO accounts (id, key_id, email_enc, email_bidx, phone_e164_enc,\n                 phone_bidx, status)\n             VALUES ($1, $2, $3, $4, $5, $6, 'active') ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Bytea",
+        "Bytea",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e6e6f8275d2830379a8c504ccdadae132555369add4efeb8561eefb19e9b9aac"
+}

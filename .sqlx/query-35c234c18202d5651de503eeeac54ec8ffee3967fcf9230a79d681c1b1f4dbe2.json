@@ -1,0 +1,125 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, resource_id, rule_type, day_of_week, is_active,\n                      local_start AS \"local_start: jiff_sqlx::Time\",\n                      local_end AS \"local_end: jiff_sqlx::Time\",\n                      valid_from AS \"valid_from: jiff_sqlx::Date\",\n                      valid_until AS \"valid_until: jiff_sqlx::Date\"\n                 FROM availability_rules WHERE tenant_id = $1 AND ($2::uuid IS NULL OR id = $2)\n                ORDER BY day_of_week, local_start, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "availability_rules",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "resource_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "availability_rules",
+            "name": "resource_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "rule_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "availability_rules",
+            "name": "rule_type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "day_of_week",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "availability_rules",
+            "name": "day_of_week"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "is_active",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "availability_rules",
+            "name": "is_active"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "local_start: jiff_sqlx::Time",
+        "type_info": "Time",
+        "origin": {
+          "Table": {
+            "table": "availability_rules",
+            "name": "local_start"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "local_end: jiff_sqlx::Time",
+        "type_info": "Time",
+        "origin": {
+          "Table": {
+            "table": "availability_rules",
+            "name": "local_end"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "valid_from: jiff_sqlx::Date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "availability_rules",
+            "name": "valid_from"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "valid_until: jiff_sqlx::Date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "availability_rules",
+            "name": "valid_until"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "35c234c18202d5651de503eeeac54ec8ffee3967fcf9230a79d681c1b1f4dbe2"
+}

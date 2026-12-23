@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO mfa_factors (id, account_id, factor_type, key_id, secret_enc)\n             VALUES ($1, $2, 'totp', $3, $4)\n             ON CONFLICT (account_id, factor_type) DO UPDATE\n                SET key_id = EXCLUDED.key_id, secret_enc = EXCLUDED.secret_enc\n              WHERE mfa_factors.verified_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e0ff40e5cc8d6cc7439d0620a622d332f4389329a7964b40c92a3054d0208b8a"
+}

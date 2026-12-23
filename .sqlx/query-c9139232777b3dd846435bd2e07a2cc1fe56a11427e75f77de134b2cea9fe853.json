@@ -1,0 +1,197 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, name, duration_mode, min_duration_min, max_duration_min, step_min,\n                    buffer_before_min, buffer_after_min, price_clp, deposit_type, deposit_value,\n                    allow_full_payment, requires_approval, requires_age_consent,\n                    may_collect_sensitive_data\n               FROM services WHERE tenant_id = $1 AND id = $2 AND is_active",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "duration_mode",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "duration_mode"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "min_duration_min",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "min_duration_min"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "max_duration_min",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "max_duration_min"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "step_min",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "step_min"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "buffer_before_min",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "buffer_before_min"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "buffer_after_min",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "buffer_after_min"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "price_clp",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "price_clp"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "deposit_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "deposit_type"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "deposit_value",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "deposit_value"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "allow_full_payment",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "allow_full_payment"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "requires_approval",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "requires_approval"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "requires_age_consent",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "requires_age_consent"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "may_collect_sensitive_data",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "may_collect_sensitive_data"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c9139232777b3dd846435bd2e07a2cc1fe56a11427e75f77de134b2cea9fe853"
+}

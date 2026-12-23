@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id AS \"id!\", name AS \"name!\", duration_delta_min AS \"duration!\",\n                      price_delta_clp AS \"price!\"\n                 FROM public_service_addons WHERE tenant_id = $1 AND service_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "public_service_addons",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "public_service_addons",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "duration!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "public_service_addons",
+            "name": "duration_delta_min"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "price!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "public_service_addons",
+            "name": "price_delta_clp"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "a7576c6234af90e164ef83756ee73ce056b76ad81e68e366db0ef7230dbe3e5a"
+}

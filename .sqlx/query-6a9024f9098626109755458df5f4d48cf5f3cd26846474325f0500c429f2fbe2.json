@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO services (id, tenant_id, name, description, duration_mode,\n                         min_duration_min, max_duration_min, step_min, buffer_before_min,\n                         buffer_after_min, price_clp, deposit_type, deposit_value,\n                         allow_full_payment, requires_approval, requires_age_consent,\n                         allows_reference_images, max_reference_images,\n                         may_collect_sensitive_data, is_active)\n                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,\n                         $16, $17, $18, $19, $20)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int8",
+        "Text",
+        "Int8",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Int4",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6a9024f9098626109755458df5f4d48cf5f3cd26846474325f0500c429f2fbe2"
+}

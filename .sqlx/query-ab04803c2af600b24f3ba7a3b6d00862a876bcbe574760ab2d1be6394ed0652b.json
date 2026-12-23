@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT g.id, g.legal_order_ref IS NOT NULL AS \"legal!\"\n                 FROM break_glass_grants g\n                 JOIN platform_admins p ON p.account_id = g.platform_admin_account_id\n                WHERE g.platform_admin_account_id = $1 AND g.tenant_id = $2\n                  AND p.status = 'active' AND g.revoked_at IS NULL\n                  AND now() BETWEEN g.starts_at AND g.expires_at\n                  AND $3 = ANY (g.scopes)\n                  AND ($3 <> 'booking:sensitive_read' OR g.legal_order_ref IS NOT NULL)\n                ORDER BY g.expires_at DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "break_glass_grants",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "legal!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "ab04803c2af600b24f3ba7a3b6d00862a876bcbe574760ab2d1be6394ed0652b"
+}
