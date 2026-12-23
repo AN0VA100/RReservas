@@ -5,7 +5,9 @@ use utoipa::{
     openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme},
 };
 
-use crate::routes::{admin_bookings, admin_catalog, auth, break_glass, public};
+use crate::routes::{
+    admin_bookings, admin_catalog, admin_finance, auth, break_glass, manage, me, public, webhooks,
+};
 
 struct Bearer;
 
@@ -58,6 +60,25 @@ impl Modify for Bearer {
         admin_bookings::pending_requests,
         admin_bookings::approve_request,
         admin_bookings::reject_request,
+        admin_bookings::no_show,
+        admin_bookings::cancel_by_tenant,
+        admin_finance::payments,
+        admin_finance::refunds,
+        admin_finance::mark_processed,
+        manage::view,
+        manage::cancel,
+        manage::request_reschedule,
+        manage::withdraw_reschedule,
+        manage::refund,
+        manage::payment,
+        me::bookings,
+        me::claim,
+        me::cancel,
+        me::request_reschedule,
+        me::withdraw_reschedule,
+        me::refund,
+        me::payment,
+        webhooks::mock,
         admin_catalog::resources::list,
         admin_catalog::resources::create,
         admin_catalog::resources::update,

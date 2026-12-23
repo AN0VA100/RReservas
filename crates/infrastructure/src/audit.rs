@@ -134,3 +134,139 @@ pub async fn append(conn: &mut PgConnection, entry: &AuditEntry) -> Result<i64, 
     .await?;
     Ok(seq_num)
 }
+
+/// Primer defecto encontrado al recorrer una cadena.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChainBreak {
+    /// Falta (o sobra) un eslabón: `seq_num` no es correlativo desde 1.
+    Gap { expected: i64, found: i64 },
+    /// `prev_hash` no es el `entry_hash` del evento anterior.
+    PrevHash { seq_num: i64 },
+    /// El contenido no corresponde a su `entry_hash`.
+    EntryHash { seq_num: i64 },
+    /// El último evento no es el que registra `audit_chain_heads` (cola truncada).
+    Head { expected: i64, found: i64 },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum VerifyError {
+    #[error("scope_key inválido")]
+    InvalidScope,
+    #[error("error de base de datos")]
+    Database(#[from] sqlx::Error),
+}
+
+const PAGE: i64 = 500;
+
+/// JSONB no conserva el orden de las claves; el hash se calculó con ellas ordenadas.
+fn canonical(metadata: serde_json::Value) -> serde_json::Value {
+    match metadata {
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.into_iter()
+                .collect::<std::collections::BTreeMap<_, _>>()
+                .into_iter()
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+/// Recorre `audit_events` de `scope_key` por `seq_num` sobre una misma foto de la base.
+/// `Ok(Ok(n))` = cadena íntegra de `n` eventos.
+pub async fn verify_audit_chain(
+    pool: &sqlx::PgPool,
+    scope_key: &str,
+) -> Result<Result<i64, ChainBreak>, VerifyError> {
+    let tenant = match scope_key.strip_prefix("tenant:") {
+        Some(id) => Some(Uuid::try_parse(id).map_err(|_| VerifyError::InvalidScope)?),
+        None if scope_key == "platform" => None,
+        None => return Err(VerifyError::InvalidScope),
+    };
+    let mut tx = pool.begin().await?;
+    sqlx::query!("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    match tenant {
+        Some(id) => {
+            crate::db::Scope::Worker {
+                tenant_id: TenantId::from_uuid(id),
+            }
+            .apply(&mut tx)
+            .await?;
+        }
+        None => {
+            sqlx::query!("SELECT set_config('app.scope', 'platform', true)")
+                .fetch_one(&mut *tx)
+                .await?;
+        }
+    }
+
+    let mut last_seq = 0_i64;
+    let mut last_hash = GENESIS_HASH.to_vec();
+    loop {
+        let page = sqlx::query!(
+            r#"SELECT seq_num, actor_type, actor_id, break_glass_grant_id, action, resource_type,
+                      resource_id, metadata, prev_hash, entry_hash,
+                      created_at AS "created_at: jiff_sqlx::Timestamp"
+                 FROM audit_events WHERE scope_key = $1 AND seq_num > $2
+                ORDER BY seq_num LIMIT $3"#,
+            scope_key,
+            last_seq,
+            PAGE,
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        if page.is_empty() {
+            break;
+        }
+        for event in page {
+            let expected = last_seq + 1;
+            if event.seq_num != expected {
+                return Ok(Err(ChainBreak::Gap {
+                    expected,
+                    found: event.seq_num,
+                }));
+            }
+            let seq_num = event.seq_num;
+            if event.prev_hash != last_hash {
+                return Ok(Err(ChainBreak::PrevHash { seq_num }));
+            }
+            let metadata = canonical(event.metadata);
+            let hash = entry_hash(&HashInput {
+                prev_hash: &event.prev_hash,
+                seq_num,
+                actor_type: &event.actor_type,
+                actor_id: event.actor_id,
+                action: &event.action,
+                resource_type: &event.resource_type,
+                resource_id: event.resource_id,
+                metadata: &metadata,
+                created_at: event.created_at.to_jiff(),
+                scope_key,
+                break_glass_grant_id: event.break_glass_grant_id,
+            });
+            if event.entry_hash != hash {
+                return Ok(Err(ChainBreak::EntryHash { seq_num }));
+            }
+            last_seq = seq_num;
+            last_hash = event.entry_hash;
+        }
+    }
+
+    let head = sqlx::query!(
+        "SELECT last_seq, last_hash FROM audit_chain_heads WHERE scope_key = $1",
+        scope_key,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (head_seq, head_hash) =
+        head.map_or_else(|| (0, GENESIS_HASH.to_vec()), |h| (h.last_seq, h.last_hash));
+    Ok(if head_seq == last_seq && head_hash == last_hash {
+        Ok(last_seq)
+    } else {
+        Err(ChainBreak::Head {
+            expected: head_seq,
+            found: last_seq,
+        })
+    })
+}

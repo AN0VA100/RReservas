@@ -591,8 +591,12 @@ async fn cancelling_cannot_change_anything_else() {
 async fn completed_bookings_cannot_be_cancelled_by_the_client() {
     let mut db = seeded().await;
     run(&mut db, "RESET ROLE").await.unwrap();
-    let complete = "UPDATE bookings SET status = 'completed'; SET LOCAL ROLE app_runtime";
-    run(&mut db, complete).await.unwrap();
+    // Acotado a la reserva sembrada: la base puede tener datos de otras pruebas.
+    let complete = format!(
+        "UPDATE bookings SET status = 'completed' WHERE id = '{BOOKING_1}';
+         SET LOCAL ROLE app_runtime"
+    );
+    run(&mut db, &complete).await.unwrap();
     as_customer(&mut db).await;
     let cancel = "UPDATE bookings SET status = 'cancelled_by_client'";
     assert_eq!(attempt(&mut db, cancel).await, Ok(0));

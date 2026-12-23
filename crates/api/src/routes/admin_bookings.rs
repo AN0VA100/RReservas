@@ -36,6 +36,11 @@ pub fn router() -> Router<SharedState> {
         .route(&format!("{base}/{{bid}}/check-in"), post(check_in))
         .route(&format!("{base}/{{bid}}/complete"), post(complete))
         .route(&format!("{base}/{{bid}}/reschedule"), post(reschedule))
+        .route(&format!("{base}/{{bid}}/no-show"), post(no_show))
+        .route(
+            &format!("{base}/{{bid}}/cancel-by-tenant"),
+            post(cancel_by_tenant),
+        )
         .route(
             &format!("{base}/{{bid}}/sensitive-notes"),
             get(sensitive_notes),
@@ -128,7 +133,7 @@ pub async fn detail(
 }
 
 macro_rules! booking_action {
-    ($name:ident, $permission:ty, $method:ident, $path:literal) => {
+    ($name:ident, $permission:ty, $service:ident, $method:ident, $path:literal) => {
         #[utoipa::path(post, path = $path,
                     params(("tid" = Uuid, Path), ("bid" = Uuid, Path)), security(("bearer" = [])),
                     responses((status = 200, body = BookingView), (status = 403, body = ErrorBody),
@@ -139,7 +144,7 @@ macro_rules! booking_action {
             Path(path): Path<(Uuid, Uuid)>,
         ) -> Result<Json<BookingView>, ApiError> {
             let booking = state
-                .bookings
+                .$service
                 .$method(&access.principal, BookingId::from_uuid(path.1))
                 .await?;
             Ok(Json(booking.into()))
@@ -150,26 +155,45 @@ macro_rules! booking_action {
 booking_action!(
     approve,
     BookingApprove,
+    bookings,
     approve,
     "/api/v1/admin/tenants/{tid}/bookings/{bid}/approve"
 );
 booking_action!(
     reject,
     BookingApprove,
+    bookings,
     reject,
     "/api/v1/admin/tenants/{tid}/bookings/{bid}/reject"
 );
 booking_action!(
     check_in,
     BookingAttend,
+    bookings,
     check_in,
     "/api/v1/admin/tenants/{tid}/bookings/{bid}/check-in"
 );
 booking_action!(
     complete,
     BookingAttend,
+    bookings,
     complete,
     "/api/v1/admin/tenants/{tid}/bookings/{bid}/complete"
+);
+
+booking_action!(
+    no_show,
+    BookingAttend,
+    payments,
+    no_show,
+    "/api/v1/admin/tenants/{tid}/bookings/{bid}/no-show"
+);
+booking_action!(
+    cancel_by_tenant,
+    BookingManageOverride,
+    payments,
+    cancel_by_tenant,
+    "/api/v1/admin/tenants/{tid}/bookings/{bid}/cancel-by-tenant"
 );
 
 #[utoipa::path(get, path = "/api/v1/admin/tenants/{tid}/bookings/{bid}/sensitive-notes",

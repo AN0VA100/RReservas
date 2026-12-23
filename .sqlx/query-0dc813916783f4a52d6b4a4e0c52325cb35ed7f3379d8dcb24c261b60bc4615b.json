@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE bookings SET customer_id = $3, updated_at = now()\n              WHERE tenant_id = $1 AND id = $2 AND customer_id IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0dc813916783f4a52d6b4a4e0c52325cb35ed7f3379d8dcb24c261b60bc4615b"
+}

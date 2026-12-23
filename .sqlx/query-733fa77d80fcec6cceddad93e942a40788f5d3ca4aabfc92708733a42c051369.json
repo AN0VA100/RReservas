@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT last_seq, last_hash FROM audit_chain_heads WHERE scope_key = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "last_seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "audit_chain_heads",
+            "name": "last_seq"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "last_hash",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "audit_chain_heads",
+            "name": "last_hash"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "733fa77d80fcec6cceddad93e942a40788f5d3ca4aabfc92708733a42c051369"
+}

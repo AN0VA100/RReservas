@@ -38,6 +38,7 @@ fn parts(error: &AppError) -> (StatusCode, &'static str) {
         AppError::InvalidCredentials => (S::UNAUTHORIZED, "invalid_credentials"),
         AppError::InvalidSession => (S::UNAUTHORIZED, "invalid_session"),
         AppError::TooManyAttempts => (S::TOO_MANY_REQUESTS, "too_many_attempts"),
+        AppError::InvalidSignature => (S::UNAUTHORIZED, "invalid_signature"),
         AppError::Conflict => (S::CONFLICT, "conflict"),
         AppError::BookingNotAllowed => (S::FORBIDDEN, "booking_not_allowed"),
         AppError::SlotTaken => (S::CONFLICT, "slot_taken"),

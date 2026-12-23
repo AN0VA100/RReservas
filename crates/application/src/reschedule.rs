@@ -44,7 +44,7 @@ pub enum Client {
 }
 
 impl Client {
-    fn context(self) -> TxContext {
+    pub(crate) fn context(self) -> TxContext {
         match self {
             Self::Guest {
                 tenant_id,
@@ -64,7 +64,7 @@ impl Client {
         }
     }
 
-    const fn booking(self) -> (TenantId, BookingId) {
+    pub(crate) const fn booking(self) -> (TenantId, BookingId) {
         match self {
             Self::Guest {
                 tenant_id,
@@ -78,7 +78,7 @@ impl Client {
         }
     }
 
-    fn actor(self) -> Actor {
+    pub(crate) fn actor(self) -> Actor {
         match self {
             Self::Guest {
                 tenant_id,

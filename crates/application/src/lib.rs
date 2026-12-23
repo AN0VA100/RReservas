@@ -8,7 +8,10 @@ pub mod break_glass;
 pub mod catalog;
 pub mod error;
 pub mod expiry;
+pub mod payment_ports;
+pub mod payments;
 pub mod ports;
 pub mod reschedule;
+pub mod self_service;
 
 pub use error::{AppError, InfraError};

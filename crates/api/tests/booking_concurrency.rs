@@ -33,6 +33,7 @@ async fn app() -> App {
         SignedDuration::from_hours(24),
         LegalDocuments::default(),
         vec![ORIGIN.to_owned()],
+        mock_provider(),
     ));
     App {
         router: router(state.clone(), Zones::default()),

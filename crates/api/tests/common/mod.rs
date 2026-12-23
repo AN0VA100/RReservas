@@ -18,6 +18,7 @@ use infrastructure::{
     jwt::JwtKeys,
     passkey::PasskeyEngine,
     password::{Argon2Hasher, Argon2Settings},
+    payments::mock::MockPaymentProvider,
     toolkit::CryptoToolkit,
     totp,
 };
@@ -56,6 +57,12 @@ pub fn signing_pem() -> String {
         "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
         STANDARD.encode(pkcs8.as_ref())
     )
+}
+
+pub fn mock_provider() -> std::sync::Arc<MockPaymentProvider> {
+    std::sync::Arc::new(MockPaymentProvider::new(zeroize::Zeroizing::new(
+        random_bytes::<32>().unwrap().to_vec(),
+    )))
 }
 
 pub fn toolkit() -> CryptoToolkit {

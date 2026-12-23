@@ -15,7 +15,9 @@ use application::{
     break_glass::BreakGlassService,
     catalog::CatalogService,
     expiry::HoldExpiry,
+    payments::PaymentService,
     reschedule::RescheduleService,
+    self_service::SelfService,
 };
 use axum::{
     Router,
@@ -26,7 +28,8 @@ use axum::{
 use domain::types::Audience;
 use infrastructure::{
     booking_store::PgBookingStore, break_glass_store::PgBreakGlassStore,
-    catalog_store::PgCatalogStore, store::PgAuthStore, toolkit::CryptoToolkit,
+    catalog_store::PgCatalogStore, payments::mock::MockPaymentProvider, store::PgAuthStore,
+    toolkit::CryptoToolkit,
 };
 use jiff::SignedDuration;
 use sqlx::PgPool;
@@ -34,6 +37,8 @@ use sqlx::PgPool;
 const BODY_LIMIT_BYTES: usize = 64 * 1024;
 
 pub type Auth = AuthService<PgAuthStore, CryptoToolkit>;
+
+pub type Payments = PaymentService<PgBookingStore, CryptoToolkit, MockPaymentProvider>;
 
 pub struct AppState {
     pub auth: Auth,
@@ -44,6 +49,9 @@ pub struct AppState {
     pub reschedules: RescheduleService<PgBookingStore>,
     pub catalog: CatalogService<PgCatalogStore>,
     pub hold_expiry: HoldExpiry<PgBookingStore>,
+    /// Solo existe el proveedor simulado; los reales llegan en las fases 7 y 8.
+    pub payments: Payments,
+    pub self_service: SelfService<PgBookingStore, CryptoToolkit>,
 }
 
 impl AppState {
@@ -56,6 +64,7 @@ impl AppState {
         refresh_ttl: SignedDuration,
         documents: LegalDocuments,
         allowed_origins: Vec<String>,
+        payment_provider: Arc<MockPaymentProvider>,
     ) -> Self {
         let tools = Arc::new(tools);
         let bookings = Arc::new(PgBookingStore::new(pool.clone()));
@@ -63,7 +72,13 @@ impl AppState {
             auth: AuthService::new(Arc::new(auth_store), Arc::clone(&tools), refresh_ttl),
             break_glass: BreakGlassService::new(Arc::new(PgBreakGlassStore::new(pool.clone()))),
             allowed_origins,
-            bookings: BookingService::new(Arc::clone(&bookings), tools, documents),
+            bookings: BookingService::new(Arc::clone(&bookings), Arc::clone(&tools), documents),
+            payments: PaymentService::new(
+                Arc::clone(&bookings),
+                Arc::clone(&tools),
+                payment_provider,
+            ),
+            self_service: SelfService::new(Arc::clone(&bookings), tools),
             reschedules: RescheduleService::new(Arc::clone(&bookings)),
             catalog: CatalogService::new(Arc::new(PgCatalogStore::new(pool))),
             hold_expiry: HoldExpiry::new(bookings),
@@ -86,8 +101,9 @@ pub struct Zones {
 impl Default for Zones {
     fn default() -> Self {
         Self {
-            me: Router::new(),
+            me: routes::me::router(),
             admin: routes::break_glass::admin()
+                .merge(routes::admin_finance::router())
                 .merge(routes::admin_catalog::router())
                 .merge(routes::admin_bookings::router()),
             platform: routes::break_glass::platform(),
@@ -114,6 +130,8 @@ pub fn router(state: SharedState, zones: Zones) -> Router {
     let api = Router::new()
         .nest("/auth", routes::auth::router())
         .merge(routes::public::router())
+        .merge(routes::manage::router())
+        .merge(routes::webhooks::router())
         .nest("/me", guard(&state, zones.me, Audience::Customer))
         .nest("/admin", guard(&state, zones.admin, Audience::Staff))
         .nest(

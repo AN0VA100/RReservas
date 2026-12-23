@@ -22,7 +22,7 @@ use crate::{
 };
 
 pub struct PgBookingStore {
-    pool: PgPool,
+    pub(crate) pool: PgPool,
 }
 
 impl PgBookingStore {
@@ -32,7 +32,7 @@ impl PgBookingStore {
 }
 
 pub struct PgBookingTx {
-    tx: ScopedTx,
+    pub(crate) tx: ScopedTx,
     /// Ausente en el contexto de cliente global, que abarca varios locales.
     tenant: Option<TenantId>,
 }
@@ -148,6 +148,8 @@ macro_rules! booking_record {
     };
 }
 
+pub(crate) use booking_record;
+
 macro_rules! reschedule_record {
     ($r:expr) => {
         Ok::<_, AppError>(RescheduleRecord {
@@ -165,8 +167,10 @@ macro_rules! reschedule_record {
     };
 }
 
+pub(crate) use reschedule_record;
+
 impl PgBookingTx {
-    fn tenant(&self) -> Result<Uuid, AppError> {
+    pub(crate) fn tenant(&self) -> Result<Uuid, AppError> {
         self.tenant
             .map(TenantId::as_uuid)
             .ok_or_else(|| corrupt("tenant_context"))

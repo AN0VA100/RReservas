@@ -214,12 +214,14 @@ Un local nace `onboarding_status = 'draft', is_published = FALSE`. Solo pasa a `
   - **Regla innegociable de no-reembolso:** ante `cancelled_by_client` o `no_show`, **ningún pago es reembolsable** — tanto `deposit` como `full` pasan al **100%** a `payments.status = 'forfeited'` (`forfeited_at = now()`), con **cero** `refund_records`.
   - **Únicos motivos válidos de `refund_records`:** `tenant_cancelled` (el local cancela la hora) y `late_payment_slot_taken` (se cobró una hora que ya no existía). No hay reembolsos manuales.
   - **`forfeited` es definitivo:** ningún pago retenido se devuelve ni cambia de estado.
+  - **Un pago por reserva:** reintentar el cobro reutiliza el mismo pago (`failed` → `paid` si el proveedor lo aprueba). Un segundo cargo aprobado sobre un pago ya cobrado no cambia nada: se audita y alerta para revisión humana.
+  - Un pago acreditado después de que el cliente canceló su reserva sin pagar queda `forfeited`.
 - **`RescheduleRequestStatus`:** `pending | approved | rejected | withdrawn | expired`.
   - **Regla innegociable de reagendamiento:** las acciones del cliente (web, cuenta global, magic link, WhatsApp) **solo** insertan `reschedule_requests(status='pending')` (máximo 1 `pending` por reserva). **Nunca** modifican `booking_allocations` ni bloquean el horario propuesto.
   - Aprobación atómica por `owner`, `admin` o `staff` con `can_approve = TRUE` y asignado al recurso (sin cambiar de profesional): limpia holds vencidos en rango destino → bloquea recursos `id ASC` (`FOR UPDATE` si `pooled`) → revalida `blackouts` y `external_busy_blocks` → libera filas anteriores (`holds_slot = FALSE, released_at = now(), released_reason = 'rescheduled'`) → inserta nuevas (`holds_slot = TRUE`; rollback total ante `23P01` conservando cita original intacta) → actualiza `bookings` a `confirmed` → cierra `reschedule_requests` como `approved` → inserta `audit_events` y encola `outbox_jobs` (aviso, GCal, `tenant_next_availability`).
   - `staff_direct` (`origin='staff_direct'`, exclusivo `owner`/`admin`): ejecuta la misma transacción atómica dejando registro `approved`.
     Cierra además, en la misma transacción, la solicitud `pending` que tenga la reserva (queda `rejected`, con el integrante como revisor).
-  - `cancelled_by_tenant`: libera `holds_slot = FALSE` (`released_reason = 'cancelled_by_tenant'`, conservando la fila para trazabilidad/ABAC), **no** marca `forfeited`, el cliente elige entre solicitar reagendamiento conservando el crédito o recibir `refund_records(reason='tenant_cancelled', status='pending')`. Son **excluyentes**: con un reembolso registrado no se puede reagendar, y solo existe reembolso `tenant_cancelled` mientras la reserva está en `cancelled_by_tenant` (la base lo impone).
+  - `cancelled_by_tenant`: libera `holds_slot = FALSE` (`released_reason = 'cancelled_by_tenant'`, conservando la fila para trazabilidad/ABAC), **no** marca `forfeited`, el cliente elige (él, desde su enlace o su cuenta; no lo registra el local) entre solicitar reagendamiento conservando el crédito o recibir `refund_records(reason='tenant_cancelled', status='pending')`. Son **excluyentes**: con un reembolso registrado no se puede reagendar, y solo existe reembolso `tenant_cancelled` mientras la reserva está en `cancelled_by_tenant` (la base lo impone).
 
 ---
 
@@ -320,6 +322,10 @@ Un local nace `onboarding_status = 'draft', is_published = FALSE`. Solo pasa a `
 - **Abono mínimo (§6.3):** endurece los `CHECK` de `0004` y `0005`. `services`: `price_clp > 0` y abono de al menos el 20 %. `bookings`: `deposit_amount_clp > 0` y al menos el 20 % de `total_price_clp`.
 - `app.is_booking_blocked(email_bidx, phone_bidx)` (`SECURITY DEFINER`, solo en scope `booking_create`): responde sí o no sin exponer cuentas ni cartera.
 
+### `0009_payments_and_self_service.sql`
+- `app.booking_by_manage_token()` (`SECURITY DEFINER`, scope `guest_lookup`): resuelve local y reserva a partir del SHA-256 del enlace.
+- Índice único `refund_records (tenant_id, payment_id)`: un reembolso por pago.
+
 ---
 
 ## 8. Privacidad por Diseño (Ley N° 21.719)
@@ -352,11 +358,11 @@ Un local nace `onboarding_status = 'draft', is_published = FALSE`. Solo pasa a `
 ### Superficie de Endpoints
 - **Auth (`/auth`):** `register`, `login`, `logout`, `refresh`, `passkeys/register|login/start|finish`, `mfa/totp/enroll|verify`, `mfa/challenge`, `step-up`.
 - **Directorio (`/directory`):** `GET /tenants`, `GET /tenants/:slug`, `GET /tenants/:slug/availability`.
-- **Público/Invitado:** `POST /tenants/:slug/bookings` (`Idempotency-Key`), `POST /tenants/:slug/bookings/:id/attachments/presign|confirm`, `GET /manage/:token`, `POST /manage/:token/cancel`, `POST /manage/:token/reschedule-requests`, `DELETE /manage/:token/reschedule-requests/:rid`.
-- **Cliente Global (`/me`, `aud='customer'`):** `GET /bookings`, `POST /bookings/claim`, `POST|DELETE /bookings/:bid/reschedule-requests`, `GET /privacy/consents`, `POST /privacy/consents/:purpose/revoke`, `GET|POST /privacy/requests`.
+- **Público/Invitado:** `POST /tenants/:slug/bookings` (`Idempotency-Key`), `POST /tenants/:slug/bookings/:id/attachments/presign|confirm`, `GET /manage/:token`, `POST /manage/:token/cancel`, `POST /manage/:token/reschedule-requests`, `DELETE /manage/:token/reschedule-requests/:rid`, `POST /manage/:token/payment` (abre el cobro), `POST /manage/:token/refund` (solo tras `cancelled_by_tenant`).
+- **Cliente Global (`/me`, `aud='customer'`):** `GET /bookings`, `POST /bookings/claim` (prueba de propiedad: el token del enlace de gestión), `POST /bookings/:bid/cancel|payment|refund`, `POST|DELETE /bookings/:bid/reschedule-requests`, `GET /privacy/consents`, `POST /privacy/consents/:purpose/revoke`, `GET|POST /privacy/requests`.
 - **Admin/Staff (`/admin/tenants/:tid`, `aud='staff'`, `RequirePermission`):** `profile`, `dpa/accept`, `publish-checklist`, `publish`, `members`, `resources`, `services`, `addons`, `availability-rules`, `blackouts`, `integrations/:provider` (+ `verify`), `bookings` (`approve|reject|check-in|complete|no-show|cancel-by-tenant|reschedule|sensitive-notes`), `reschedule-requests` (`approve|reject`), `payments`, `refunds` (`mark-processed`), `customers` (+ `export`), `break-glass` (+ `revoke`; el `owner` aprueba con Step-Up MFA), `audit-events`, `privacy/requests`, `privacy/retention`.
 - **Plataforma (`/platform`, `aud='platform_admin'`, MFA):** `break-glass` (+ `revoke`; sin aprobación del `owner`, exige `legal_order_ref`), `incidents`, `processors`, `tenants/:tid/suspend`.
-- **Webhooks & Salud:** `/webhooks/mercadopago/:tenant_id`, `/webhooks/webpay/:tenant_id/return`, `/webhooks/whatsapp`, `/webhooks/google-calendar/:tenant_id`, `/health/live`, `/health/ready`.
+- **Webhooks & Salud:** `/webhooks/mock/:tenant_id` (desarrollo), `/webhooks/mercadopago/:tenant_id`, `/webhooks/webpay/:tenant_id/return`, `/webhooks/whatsapp`, `/webhooks/google-calendar/:tenant_id`, `/health/live`, `/health/ready`.
 
 ---
 

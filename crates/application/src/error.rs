@@ -15,6 +15,8 @@ pub enum AppError {
     InvalidSession,
     #[error("demasiados intentos; espera unos minutos")]
     TooManyAttempts,
+    #[error("firma inválida")]
+    InvalidSignature,
     #[error("ya existe")]
     Conflict,
     #[error("no es posible reservar en este local")]

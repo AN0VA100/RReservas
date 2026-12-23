@@ -5,10 +5,11 @@ use std::{env, fs, net::SocketAddr, sync::Arc, time::Duration};
 use application::booking::{LegalDocument, LegalDocuments};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use infrastructure::{
-    crypto::{BlindIndex, EnvelopeCrypto, parse_key},
+    crypto::{BlindIndex, EnvelopeCrypto, parse_key, random_bytes},
     jwt::JwtKeys,
     passkey::PasskeyEngine,
     password::{Argon2Hasher, Argon2Settings},
+    payments::mock::MockPaymentProvider,
     store::PgAuthStore,
     toolkit::CryptoToolkit,
 };
@@ -110,6 +111,23 @@ fn envelope() -> Result<EnvelopeCrypto, ConfigError> {
     Ok(crypto)
 }
 
+/// Sin secreto configurado se usa uno aleatorio: nadie puede firmar avisos desde fuera.
+fn payment_provider() -> Result<MockPaymentProvider, ConfigError> {
+    if optional("PAYMENT_PROVIDER", "mock".to_owned())? != "mock" {
+        return Err(ConfigError::Invalid("PAYMENT_PROVIDER"));
+    }
+    let secret = match env::var("MOCK_WEBHOOK_SECRET") {
+        Ok(v) if v.len() >= 32 => Zeroizing::new(v.into_bytes()),
+        Ok(v) if !v.is_empty() => return Err(ConfigError::Invalid("MOCK_WEBHOOK_SECRET")),
+        _ => Zeroizing::new(
+            random_bytes::<32>()
+                .map_err(|_| ConfigError::Invalid("MOCK_WEBHOOK_SECRET"))?
+                .to_vec(),
+        ),
+    };
+    Ok(MockPaymentProvider::new(secret))
+}
+
 fn jwt() -> Result<JwtKeys, ConfigError> {
     let path = required("JWT_ED25519_PRIVATE_KEY_PATH")?;
     let pem = Zeroizing::new(
@@ -174,6 +192,7 @@ impl Config {
             SignedDuration::from_hours(refresh_days * 24),
             documents()?,
             allowed_origins,
+            Arc::new(payment_provider()?),
         );
         let interval: u64 = optional("HOLD_EXPIRY_INTERVAL_SECS", 30)?;
         if !(1..=3600).contains(&interval) {

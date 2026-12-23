@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO payments (id, tenant_id, booking_id, provider, payment_type, amount_clp,\n                 status, idempotency_key)\n             SELECT $1, b.tenant_id, b.id, $3, b.payment_mode, b.amount_due_now_clp, 'initiated',\n                    'booking:' || b.id::text\n               FROM bookings b WHERE b.tenant_id = $4 AND b.id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2084767c00ca3276afe7ade8ded7c5af654be4befec0ceaa838295409707c962"
+}

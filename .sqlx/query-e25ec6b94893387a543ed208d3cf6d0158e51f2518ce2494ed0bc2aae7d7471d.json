@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE refund_records\n                SET status = $3, resolved_by_member_id = $4, provider_refund_id = $5,\n                    notes = $6, updated_at = now()\n              WHERE tenant_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e25ec6b94893387a543ed208d3cf6d0158e51f2518ce2494ed0bc2aae7d7471d"
+}

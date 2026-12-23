@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE payments SET status = 'forfeited', forfeited_at = now(), updated_at = now()\n              WHERE booking_id = $1 AND status = 'paid'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c8bd5341c8e41240e52714bca44a2543777779b7e7dc5372dce9200b9d4c8a95"
+}

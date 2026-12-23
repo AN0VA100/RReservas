@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE reschedule_requests SET status = 'withdrawn'\n              WHERE booking_id = $1 AND status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1b42cbc21108efbcc3a0481cd3f93b9ef090ba0c636bfac01396eabb66c4a448"
+}

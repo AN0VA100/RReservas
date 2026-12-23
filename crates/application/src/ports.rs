@@ -3,7 +3,7 @@
 use std::future::Future;
 
 use domain::{
-    AccountId, BreakGlassGrantId, EncryptionKeyId, MemberId, SessionId, TenantId,
+    AccountId, BreakGlassGrantId, Clp, EncryptionKeyId, MemberId, PaymentId, SessionId, TenantId,
     contact::{Email, PhoneE164},
     rbac::{Permission, Role},
     types::{Audience, AuthMethod, KeyScope},
@@ -186,6 +186,64 @@ pub struct LiveGrant {
     pub id: BreakGlassGrantId,
     pub tenant_id: TenantId,
     pub has_legal_order: bool,
+}
+
+// ── Pagos ───────────────────────────────────────────────────────────────────
+
+/// Cobro que se le pide al proveedor. `reference` vuelve en cada verificación.
+#[derive(Debug, Clone, Copy)]
+pub struct CheckoutOrder {
+    pub tenant_id: TenantId,
+    pub reference: PaymentId,
+    pub amount: Clp,
+}
+
+#[derive(Debug, Clone)]
+pub struct Checkout {
+    pub redirect_url: String,
+}
+
+/// Aviso ya autenticado. No se le cree nada más: el estado se consulta aparte.
+#[derive(Debug, Clone)]
+pub struct WebhookNotification {
+    pub event_id: String,
+    pub external_payment_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderOutcome {
+    Approved,
+    Rejected,
+    Pending,
+}
+
+/// Lo que el proveedor responde al preguntarle por un pago.
+#[derive(Debug, Clone)]
+pub struct VerifiedPayment {
+    pub reference: PaymentId,
+    pub external_payment_id: String,
+    pub amount: Clp,
+    pub outcome: ProviderOutcome,
+}
+
+pub trait PaymentProvider: Send + Sync + 'static {
+    /// Valor de `payments.provider`.
+    fn name(&self) -> &'static str;
+    fn create_checkout(
+        &self,
+        order: CheckoutOrder,
+    ) -> impl Future<Output = InfraResult<Checkout>> + Send;
+    /// `None` si la firma o el formato no son válidos.
+    fn authenticate_webhook(
+        &self,
+        signature: Option<&str>,
+        body: &[u8],
+    ) -> Option<WebhookNotification>;
+    /// Confirma (Webpay `commit`) o consulta el pago en el servidor del proveedor.
+    fn commit_or_verify(
+        &self,
+        external_payment_id: &str,
+    ) -> impl Future<Output = InfraResult<Option<VerifiedPayment>>> + Send;
 }
 
 // ── Puertos ─────────────────────────────────────────────────────────────────

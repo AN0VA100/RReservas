@@ -47,4 +47,6 @@ id!(
     RuleId,
     BlackoutId,
     RescheduleRequestId,
+    PaymentId,
+    RefundId,
 );

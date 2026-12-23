@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE payments\n                SET status = $3, external_payment_id = $4, updated_at = now(),\n                    paid_at = CASE WHEN $3 IN ('paid','forfeited') THEN now() END,\n                    forfeited_at = CASE WHEN $3 = 'forfeited' THEN now() END\n              WHERE tenant_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2b57d61ec940daad3b86b8bf4d45ebe8653f1c3e149bd6698df968a6c303d12f"
+}

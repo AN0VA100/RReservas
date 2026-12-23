@@ -9,6 +9,8 @@ pub mod db;
 pub mod jwt;
 pub mod passkey;
 pub mod password;
+pub mod payment_store;
+pub mod payments;
 pub mod store;
 pub mod toolkit;
 pub mod totp;

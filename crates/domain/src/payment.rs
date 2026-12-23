@@ -14,6 +14,24 @@ db_enum!(PaymentStatus {
     Refunded => "refunded",
 });
 
+db_enum!(RefundStatus {
+    Required => "required",
+    Pending => "pending",
+    Processed => "processed",
+    Failed => "failed",
+});
+
+impl RefundStatus {
+    /// Si el local todavía puede registrar la devolución como hecha.
+    #[must_use]
+    pub const fn is_open(self) -> bool {
+        match self {
+            Self::Required | Self::Pending | Self::Failed => true,
+            Self::Processed => false,
+        }
+    }
+}
+
 /// Faltas imputables al cliente: retienen el 100% del pago, sea abono o total.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClientFault {
@@ -72,7 +90,10 @@ impl PaymentStatus {
             },
             Self::Failed => match event {
                 E::ClientFault(_) => Ok(Self::Failed),
-                E::Confirmed | E::Failed | E::Refunded { .. } => Err(invalid),
+                // Un intento rechazado puede reintentarse sobre el mismo pago: manda lo que
+                // confirme el proveedor.
+                E::Confirmed => Ok(Self::Paid),
+                E::Failed | E::Refunded { .. } => Err(invalid),
             },
             Self::Forfeited => match event {
                 E::Refunded { .. } => Err(DomainError::ForfeitedPaymentIsFinal),

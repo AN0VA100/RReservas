@@ -1,9 +1,15 @@
 //! Conversión de texto y vistas compartidas entre rutas.
 
-use application::{AppError, booking_ports::BookingRecord, booking_ports::RescheduleRecord};
-use domain::slots::TimeRange;
+use application::{
+    AppError,
+    booking_ports::{BookingRecord, RescheduleRecord},
+    payment_ports::BookingSummary,
+    payments::StartedCheckout,
+    reschedule::Proposal,
+};
+use domain::{ResourceId, slots::TimeRange};
 use jiff::Timestamp;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -75,4 +81,73 @@ impl From<RescheduleRecord> for RescheduleView {
             proposed_resource_ids: r.proposed_resources.iter().map(|id| id.as_uuid()).collect(),
         }
     }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct BookingSummaryView {
+    #[serde(flatten)]
+    pub booking: BookingView,
+    pub tenant_name: String,
+    pub tenant_slug: String,
+    pub payment_status: Option<&'static str>,
+    pub refund_status: Option<&'static str>,
+}
+
+impl From<BookingSummary> for BookingSummaryView {
+    fn from(s: BookingSummary) -> Self {
+        Self {
+            booking: s.booking.into(),
+            tenant_name: s.tenant_name,
+            tenant_slug: s.tenant_slug,
+            payment_status: s.payment_status.map(|p| p.as_str()),
+            refund_status: s.refund_status.map(|r| r.as_str()),
+        }
+    }
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RescheduleRequestBody {
+    start_at: String,
+    /// Vacío = los mismos recursos.
+    #[serde(default)]
+    resource_ids: Vec<Uuid>,
+    #[serde(default)]
+    reason: String,
+}
+
+impl RescheduleRequestBody {
+    pub fn proposal(self) -> Result<Proposal, ApiError> {
+        Ok(Proposal {
+            start_at: instant(&self.start_at, "start_at")?,
+            resource_ids: self
+                .resource_ids
+                .into_iter()
+                .map(ResourceId::from_uuid)
+                .collect(),
+            reason: self.reason,
+        })
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CheckoutResponse {
+    payment_id: Uuid,
+    amount_clp: i64,
+    redirect_url: String,
+}
+
+impl From<StartedCheckout> for CheckoutResponse {
+    fn from(c: StartedCheckout) -> Self {
+        Self {
+            payment_id: c.payment_id.as_uuid(),
+            amount_clp: c.amount_clp,
+            redirect_url: c.checkout.redirect_url,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RefundRequested {
+    pub refund_id: Uuid,
 }
