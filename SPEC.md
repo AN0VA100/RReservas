@@ -133,6 +133,9 @@ Todas las tablas tenant-scoped declaran `UNIQUE (tenant_id, id)` y las claves fo
 
 ### 4.4 Revocación Instantánea y Step-Up Auth
 - Cambiar contraseña, cambiar rol, cambiar `can_approve`, desactivar miembro o cerrar sesiones remotas incrementa `accounts.auth_version` o `tenant_members.auth_version`.
+- **Correo propio:** el registro envía un enlace de verificación (secreto de 256 bits, solo SHA-256 en `account_tokens`, un uso, 24 h). Sin correo verificado no se crea un local ni se recibe una membresía.
+- **Contraseña:** `password/forgot` responde siempre igual y envía un enlace de 30 minutos y un uso; restablecerla **no** salta el MFA. `password/change` pide la contraseña actual y, si hay segundo factor, Step-Up. Restablecer, cambiar o `sessions/revoke-all` suben `auth_version` y revocan todas las sesiones en la misma transacción.
+- **Fuerza bruta:** tras 5 fallos por correo (exista o no la cuenta), espera creciente de hasta 5 minutos, nunca un bloqueo permanente. Se suma al límite por IP.
 - Middleware valida `acct_ver` y `mbr_ver` contra caché `moka` (TTL <= 30 s) y **directamente contra PostgreSQL** en rutas críticas (`integrations:write`, `customer_crm:export`, `members:write`, `tenant:publish`, `break_glass`).
 - **Aislamiento de audiencias:** `/me/*` exige `aud == 'customer'`; `/admin/*` exige `aud == 'staff'`; `/platform/*` exige `aud == 'platform_admin'`.
 - **Step-Up Auth (`now() - auth_time <= 300s`):** obligatorio para `integrations:write`, `customer_crm:export`, cambios de roles `owner`/`admin`, `tenant:publish`, aceptación de DPA y creación/aprobación de `break_glass_grants`.
@@ -195,7 +198,7 @@ Un local nace `onboarding_status = 'draft', is_published = FALSE`. Solo pasa a `
 7. >= 1 `tenant_integrations` de pago (`mock` en dev, `mercadopago` o `webpay` en prod) con `status = 'verified'`.
 
 **Alta del local:** `POST /api/v1/tenants` (`aud='customer'` con MFA) crea el local en `draft` y deja a la cuenta como `owner`.
-**Integrantes:** `POST .../members` incorpora, por correo, una cuenta **ya registrada**, que queda `active` de inmediato (no hay flujo de invitación). Siempre debe quedar al menos un `owner` activo.
+**Integrantes:** `POST .../members` incorpora, por correo, una cuenta **ya registrada y con correo verificado**, que queda `active` de inmediato (no hay flujo de invitación). Siempre debe quedar al menos un `owner` activo.
 **Después de publicar:** los 7 requisitos solo se exigen al publicar. Si dejan de cumplirse, el local **sigue publicado**; no se permite vaciar campos obligatorios del perfil.
 El perfil y el checklist usan `CatalogWrite` (`owner`/`admin`).
 
@@ -209,7 +212,9 @@ El perfil y el checklist usan `CatalogWrite` (`owner`/`admin`).
 
 ### 6.4 Máquinas de Estado, Reagendamiento y Dinero
 - **`BookingStatus`:** `pending_approval | pending_payment | confirmed | checked_in | completed | no_show | cancelled_by_client | cancelled_by_tenant | rejected | expired | expired_refund_required`.
-  - `requires_approval = TRUE` nace en `pending_approval` (`holds_slot = FALSE`). Al aprobar (`BookingApprove`), valida disponibilidad, adquiere `holds_slot = TRUE` y pasa a `pending_payment` con `approval_payment_ttl_hours`.
+  - `requires_approval = TRUE` nace en `pending_approval` (`holds_slot = FALSE`). Al aprobar (`BookingApprove`), valida disponibilidad, adquiere `holds_slot = TRUE` y pasa a `pending_payment` con `approval_payment_ttl_hours`, sin superar nunca la hora de la cita.
+  - Una reserva en `pending_approval` o `pending_payment` vence (`expired`) al llegar su hora de inicio. Desde entonces no se puede pagar; un cargo que llegue igual se trata como pago tardío.
+  - **Correo obligatorio en la web:** un invitado web debe dar su correo, donde recibe la confirmación escrita. Por WhatsApp basta el teléfono.
   - Flujo instantáneo nace en `pending_payment` (`holds_slot = TRUE`, `hold_expires_at = now() + default_hold_minutes`).
   - **Solo un pago confirma:** una reserva pasa de `pending_payment` a `confirmed` únicamente al acreditarse su pago. Si el pago queda pendiente, la reserva se libera al vencer el plazo (`expired`).
   - **Clientes bloqueados (`tenant_customers.is_blocked`):** no pueden crear reservas en ese local, ni con sesión ni como invitados con el correo o teléfono de su cuenta (`403 booking_not_allowed`, sin persistir nada). El bloqueo no afecta a otros locales.
@@ -219,7 +224,8 @@ El perfil y el checklist usan `CatalogWrite` (`owner`/`admin`).
   - **Regla innegociable de no-reembolso:** ante `cancelled_by_client` o `no_show`, **ningún pago es reembolsable** — tanto `deposit` como `full` pasan al **100%** a `payments.status = 'forfeited'` (`forfeited_at = now()`), con **cero** `refund_records`.
   - **Únicos motivos válidos de `refund_records`:** `tenant_cancelled` (el local cancela la hora) y `late_payment_slot_taken` (se cobró una hora que ya no existía). No hay reembolsos manuales.
   - **`forfeited` es definitivo:** ningún pago retenido se devuelve ni cambia de estado.
-  - **Un pago por reserva:** reintentar el cobro reutiliza el mismo pago (`failed` → `paid` si el proveedor lo aprueba). Un segundo cargo aprobado sobre un pago ya cobrado no cambia nada: se audita y alerta para revisión humana.
+  - **Un pago por reserva:** reintentar el cobro reutiliza el mismo pago (`failed` → `paid` si el proveedor lo aprueba). Un segundo cargo aprobado sobre un pago ya cobrado no cambia ese pago: se devuelve en el proveedor (`payment.refund_duplicate`), se audita y alerta. Es una corrección de cobro, no un reembolso: no crea `refund_records`.
+  - **Intentos de cobro (`payment_attempts`):** cada `token_ws` o cargo se guarda antes de entregarlo al navegador. `commit` se ejecuta siempre en el servidor, **y solo si la reserva sigue impaga**; un solo intento a la vez puede estar capturando. `payment.reconcile` consulta al proveedor los intentos sin resultado (10 y 60 minutos, y luego a diario hasta el sexto día).
   - Un pago acreditado después de que el cliente canceló su reserva sin pagar queda `forfeited`.
 - **`RescheduleRequestStatus`:** `pending | approved | rejected | withdrawn | expired`.
   - **Regla innegociable de reagendamiento:** las acciones del cliente (web, cuenta global, magic link, WhatsApp) **solo** insertan `reschedule_requests(status='pending')` (máximo 1 `pending` por reserva). **Nunca** modifican `booking_allocations` ni bloquean el horario propuesto.
@@ -354,6 +360,12 @@ El perfil y el checklist usan `CatalogWrite` (`owner`/`admin`).
 - `app.whatsapp_bookings(phone_bidx)` (`SECURITY DEFINER`, scope `system_worker`): citas futuras hechas por WhatsApp desde ese número; solo identificadores.
 - `app.unpaid_whatsapp_bookings(phone_bidx)` (`SECURITY DEFINER`, scope `booking_create`): cuenta las reservas sin pagar o sin aprobar, serializando por local y número.
 
+### `0014_deadlines_and_hardening.sql` a `0017_privacy_retention_audit.sql` (auditoría de diciembre de 2026)
+- `0014`: vencimiento por hora de inicio, claves únicas de cobro y de eventos por local, `scope_type NOT NULL`, solo el flujo de pago puede fijar `confirmed`, sin `DELETE` de `app_runtime` sobre reservas, notas y adjuntos, e índices de purga.
+- `0015`: `payment_attempts` `[RLS]`; único parcial de un intento `committing` por pago.
+- `0016`: `account_tokens` y `login_throttles`, tablas de identidad sin `tenant_id`, como `accounts`.
+- `0017`: categoría de retención `guest_contacts`, lectura de consentimientos para quien accede a datos sensibles, `app.purge_technical()`, `app.audit_scopes()`, `whatsapp_inbound_events.processed_at` y `calendar_sync_states.full_synced_at`.
+
 ---
 
 ## 8. Privacidad por Diseño (Ley N° 21.719)
@@ -367,14 +379,19 @@ El perfil y el checklist usan `CatalogWrite` (`owner`/`admin`).
 5. **Retención, RAT, incidentes y menores:** worker diario ejecuta `retention_policies`; `data_processors` inventaría subencargados y transferencias internacionales; `security_incidents` registra alcance y notificaciones; gate `+18` obligatorio en tatuajes y política configurable para cuentas de menores.
 6. **Supresión con obligaciones pendientes:** si el titular tiene citas vivas (`pending_approval`, `pending_payment`, `confirmed`, `checked_in`), una cancelada por el local cuyo pago aún espera elección, o reembolsos sin procesar, **no se borra nada**: la ejecución responde `409 subject_has_obligations` y la solicitud queda `in_progress` hasta que se cierren. La supresión no mueve dinero.
 7. **Supresión de la cuenta global:** se hace en cascada (cuenta y su alcance en todos los locales, conservando `payments` y la evidencia de consentimientos). La pide el propio cliente con una sesión con segundo factor y la ejecuta un worker sin intervención. Espera mientras haya obligaciones (punto 6) o la cuenta sea miembro activo de un local o `platform_admin`.
-8. **Plazos de retención por defecto (máximo):** imágenes de referencia 30 días tras la cita (180); notas sensibles 180 (730); reservas vencidas o rechazadas sin pago 7 (30); sesiones de WhatsApp 1 (7). La auditoría y los registros contables no se borran.
-9. **Plazo de respuesta ARSOP:** `ARSOP_RESPONSE_DAYS`, 30 por defecto; validar con asesoría legal. El paquete exportado se borra a los 7 días.
+8. **Plazos de retención por defecto (máximo):** imágenes de referencia 30 días tras la cita (180); notas sensibles 180 (730); reservas vencidas o rechazadas sin pago 7 (30); sesiones de WhatsApp 1 (7); contacto de invitados 365 días tras la cita (365), conservando `payments` y la evidencia de consentimientos. Limpieza técnica: sesiones vencidas y trabajos terminados a los 30 días, eventos de pago a los 24 meses. La auditoría y los registros contables no se borran.
+9. **Plazo de respuesta ARSOP:** `ARSOP_RESPONSE_DAYS`, 30 por defecto; validar con asesoría legal. El paquete exportado se borra a las 48 horas.
+10. **Revocación de `sensitive_data_processing`:** bloquea de inmediato la lectura de notas, el listado y la descarga de adjuntos (`403 consent_revoked`). Una URL ya firmada dura a lo más 5 minutos. El contenido se borra con su plazo de retención.
+11. **Respaldos:** `deploy/export_suppressions.sh` guarda fuera del servidor los UUID de las claves destruidas; tras restaurar una copia se ejecuta `deploy/replay_suppressions.sh` **antes** de abrir el servicio.
 
 ---
 
 ## 9. Seguridad, Auditoría *Hash-Chained* y Hardening VPS
 
 - **Cadena de hashes sin bifurcaciones:** dentro de la misma transacción, `SELECT last_seq, last_hash FROM audit_chain_heads WHERE scope_key = $1 FOR UPDATE`, incrementar `seq_num = last_seq + 1` y calcular `entry_hash = SHA-256(prev_hash || seq_num || actor_type || actor_id || action || resource_type || resource_id || canonical_metadata || created_at || scope_key || break_glass_grant_id)`, con cada campo precedido por su longitud para evitar ambigüedad. Cero PII o tokens en `audit_events.metadata` y en `tracing`.
+- **Verificación externa:** un worker diario recorre cada cadena y publica su último hash en el almacenamiento (`audit-anchors/`); una cadena que no contiene su ancla anterior genera una alerta. El bucket debe impedir a la aplicación borrar esas versiones.
+- **Rotación de la KEK:** `api rewrap-keys` reenvuelve las DEK vigentes con la KEK actual y queda auditado; recién entonces se retira la anterior.
+- **Arranque:** con `APP_ENV=production` se rechazan proveedores simulados y textos legales en borrador o que no mencionen el retracto. Con cualquier ambiente, el servicio no arranca si su rol tiene `SUPERUSER`, `BYPASSRLS` o tablas propias.
 - **Adjuntos (`ImageSanitizer`):** validar *magic bytes* (JPEG/PNG/WebP), <= 5 MB, <= 5 por reserva, `image::Limits` anti *decompression bomb*, decodificar y re-codificar en `spawn_blocking` (elimina EXIF/GPS y payloads), presigned GET 5 min en dominio separado sin cookies y `Content-Disposition: attachment`, cada descarga auditada.
 - **Web/API:** `DefaultBodyLimit`, `tower_governor` + rate limit Caddy, CORS estricto, CSRF (`Origin` allowlist + `X-Requested-With` en mutaciones con cookie), `CSP`, `HSTS`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `subtle::ConstantTimeEq` en HMAC/tokens, `reqwest` con allowlist de dominios salientes (anti-SSRF).
 - **Red y `systemd`:** PostgreSQL solo en `127.0.0.1`/red privada; `systemd` con `User=app`, `NoNewPrivileges=true`, `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, `PrivateDevices=true`, `ProtectKernelTunables=true`, `ProtectControlGroups=true`, `CapabilityBoundingSet=`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`, `LockPersonality=true`, `RestrictSUIDSGID=true`, `MemoryMax=1G`.
@@ -388,14 +405,16 @@ El perfil y el checklist usan `CatalogWrite` (`owner`/`admin`).
 1. `MockPaymentProvider` → 2. **MercadoPago Checkout Pro** (`x-signature` HMAC + consulta real + `X-Idempotency-Key`) → 3. Email + `.ics` → 4. **Transbank Webpay Plus** (`commit` server-side tras `token_ws`) → 5. **Google Calendar** bidireccional (`watch` + `syncToken` + `410 Gone` + anti-eco por `extendedProperties.private.booking_id`) → 6. **WhatsApp Cloud API** (número central MVP `wa.me/<num>?text=RESERVAR-{slug}`, `X-Hub-Signature-256`, dedupe `wamid`, anti-menú obsoleto, reagendamiento solo `pending`, cero datos sensibles, plantillas Utilidad fuera de ventana 24 h).
 
 ### Superficie de Endpoints
-- **Auth (`/auth`):** `register`, `login`, `logout`, `refresh`, `passkeys/register|login/start|finish`, `mfa/totp/enroll|verify`, `mfa/challenge`, `step-up`.
+- **Auth (`/auth`):** `register`, `login`, `logout`, `refresh`, `passkeys/register|login/start|finish`, `mfa/totp/enroll|verify`, `mfa/challenge`, `step-up`, `email/verify|resend`, `password/forgot|reset|change`, `sessions/revoke-all`.
 - **Alta (`/tenants`, `aud='customer'` + MFA):** `POST /tenants`.
 - **Directorio (`/directory`):** `GET /tenants`, `GET /tenants/:slug`, `GET /tenants/:slug/availability`.
 - **Público/Invitado:** `POST /tenants/:slug/bookings` (`Idempotency-Key`), `POST /tenants/:slug/bookings/:id/attachments/presign|confirm` (sesión de cliente, o `X-Manage-Token` si es invitado), `GET /manage/:token`, `POST /manage/:token/cancel`, `POST /manage/:token/reschedule-requests`, `DELETE /manage/:token/reschedule-requests/:rid`, `POST /manage/:token/payment` (abre el cobro), `POST /manage/:token/refund` (solo tras `cancelled_by_tenant`).
 - **Cliente Global (`/me`, `aud='customer'`):** `GET /bookings`, `POST /bookings/claim` (prueba de propiedad: el token del enlace de gestión), `POST /bookings/:bid/cancel|payment|refund`, `POST|DELETE /bookings/:bid/reschedule-requests`, `GET /privacy/consents`, `POST /privacy/consents/:purpose/revoke`, `GET|POST /privacy/requests`, `GET /privacy/requests/:rid/export`.
 - **Admin/Staff (`/admin/tenants/:tid`, `aud='staff'`, `RequirePermission`):** `profile`, `dpa/accept`, `publish-checklist`, `publish`, `members`, `resources`, `services`, `addons`, `availability-rules`, `blackouts`, `integrations/:provider` (+ `verify`), `bookings` (`approve|reject|check-in|complete|no-show|cancel-by-tenant|reschedule|sensitive-notes`), `reschedule-requests` (`approve|reject`), `payments`, `refunds` (`mark-processed`), `customers` (+ `export`), `break-glass` (+ `revoke`; el `owner` aprueba con Step-Up MFA), `audit-events`, `privacy/requests` (`PATCH :rid`, `POST :rid/execute`, `GET :rid/export`), `privacy/retention` (`GET|PUT`), `bookings/:bid/attachments` (+ `/:aid`, URL de descarga).
-- **Plataforma (`/platform`, `aud='platform_admin'`, MFA):** `break-glass` (+ `revoke`; sin aprobación del `owner`, exige `legal_order_ref`), `incidents`, `processors`, `tenants/:tid/suspend`.
+- **Plataforma (`/platform`, `aud='platform_admin'`, MFA):** `break-glass` (+ `revoke`; sin aprobación del `owner`, exige `legal_order_ref`), `incidents`, `processors`, `tenants/:tid/suspend` (Step-Up) y, solo con `break_glass_grants` vigente y de lectura, `tenants/:tid/audit-events`, `tenants/:tid/bookings` (+ `/:bid`, `/:bid/sensitive-notes`).
 - **Webhooks & Salud:** `/webhooks/mock/:tenant_id` (desarrollo), `/webhooks/mercadopago/:tenant_id`, `/webhooks/webpay/:tenant_id/return`, `/webhooks/whatsapp`, `/webhooks/google-calendar/:tenant_id`, `/health/live`, `/health/ready`.
+
+**Listados:** reservas, pagos, reembolsos, solicitudes de cambio, clientes y solicitudes de privacidad entregan hasta 500 filas; se continúa con `?after=<id de la última>`. `audit-events` entrega 100 y continúa con `?before=<seq_num>`. La disponibilidad se consulta de a 16 días como máximo.
 
 ### Correo, Webpay y Google Calendar (decisiones de la Fase 8)
 - **Outbox:** un hecho del negocio se reparte en trabajos propios (correo, calendario) con `dedupe_key` determinista. Entrega *al menos una vez*; espera exponencial (30 s, tope 1 h) y `dead_letter` al agotar `max_attempts` o ante un error definitivo.
