@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, state, draft_payload,\n                      expires_at AS \"expires_at: jiff_sqlx::Timestamp\"\n                 FROM whatsapp_sessions WHERE tenant_id IS NULL AND phone_bidx = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "whatsapp_sessions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "whatsapp_sessions",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "draft_payload",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "whatsapp_sessions",
+            "name": "draft_payload"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "expires_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "whatsapp_sessions",
+            "name": "expires_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "6264e67fc0a790fdd6a7bf54258d2ee1044f2350ebdbd8cb41c322a3aedad8ec"
+}

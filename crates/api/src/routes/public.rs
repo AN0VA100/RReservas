@@ -13,7 +13,7 @@ use axum::{
     http::{Extensions, HeaderMap, StatusCode, header},
     routing::{get, post},
 };
-use domain::{AddonId, ResourceId, ServiceId};
+use domain::{AddonId, ResourceId, ServiceId, types::Channel};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -218,6 +218,7 @@ pub async fn create_booking(
         .ok_or(AppError::InvalidInput("Idempotency-Key"))?
         .to_owned();
     let request = BookingRequest {
+        channel: Channel::Web,
         service_id: ServiceId::from_uuid(body.service_id),
         addon_ids: body.addon_ids.into_iter().map(AddonId::from_uuid).collect(),
         duration_min: body.duration_min,

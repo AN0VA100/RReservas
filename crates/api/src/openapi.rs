@@ -7,7 +7,7 @@ use utoipa::{
 
 use crate::routes::{
     admin_bookings, admin_catalog, admin_finance, attachments, auth, break_glass, calendars,
-    directory, manage, me, onboarding, privacy, public, system, webhooks,
+    directory, manage, me, onboarding, privacy, public, system, webhooks, whatsapp,
 };
 
 struct Bearer;
@@ -97,6 +97,8 @@ impl Modify for Bearer {
         webhooks::google_calendar,
         webhooks::webpay_return_get,
         webhooks::webpay_return_post,
+        whatsapp::challenge,
+        whatsapp::receive,
         calendars::list,
         calendars::add,
         calendars::remove,

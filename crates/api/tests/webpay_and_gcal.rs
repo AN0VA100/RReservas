@@ -308,6 +308,7 @@ async fn shop() -> Shop {
                 .unwrap()
                 .into(),
             payment_return_url: None,
+            whatsapp: None,
         }),
     );
     let dispatcher = state.dispatcher();

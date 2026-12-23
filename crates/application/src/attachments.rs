@@ -9,7 +9,7 @@ use domain::{
     BookingId,
     booking::BookingStatus,
     rbac::{Permission, authorize},
-    types::{AttachmentStatus, ImageKind, PrivacyPurpose},
+    types::{AttachmentStatus, Channel, ImageKind, PrivacyPurpose},
 };
 use uuid::Uuid;
 
@@ -266,6 +266,7 @@ where
             tx.record_booking_consent(
                 booking,
                 &NewPrivacyConsent {
+                    channel: Channel::Web,
                     account_id,
                     purpose: PrivacyPurpose::SensitiveDataProcessing,
                     policy_version: self.consent.version.clone(),

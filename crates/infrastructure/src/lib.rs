@@ -26,6 +26,7 @@ pub mod store;
 pub mod sync_store;
 pub mod toolkit;
 pub mod totp;
+pub mod whatsapp;
 
 use application::{AppError, InfraError};
 

@@ -14,3 +14,4 @@ pub(crate) mod privacy;
 pub(crate) mod public;
 pub(crate) mod system;
 pub(crate) mod webhooks;
+pub(crate) mod whatsapp;

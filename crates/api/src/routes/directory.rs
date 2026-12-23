@@ -149,11 +149,15 @@ pub struct TenantDetailView {
     tenant: ListingView,
     services: Vec<PublicServiceView>,
     resources: Vec<PublicResourceView>,
+    /// Abre la conversación de reserva por WhatsApp, si el despliegue la ofrece.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    whatsapp_url: Option<String>,
 }
 
 impl From<TenantDetail> for TenantDetailView {
     fn from(d: TenantDetail) -> Self {
         Self {
+            whatsapp_url: None,
             tenant: d.listing.into(),
             services: d
                 .services
@@ -205,5 +209,19 @@ pub async fn tenant(
     State(state): State<SharedState>,
     Path(slug): Path<String>,
 ) -> Result<Json<TenantDetailView>, ApiError> {
-    Ok(Json(state.directory.tenant(&slug).await?.into()))
+    let detail = state.directory.tenant(&slug).await?;
+    let whatsapp_url = state
+        .whatsapp
+        .as_ref()
+        .and_then(|w| w.public_number.as_deref())
+        .map(|number| {
+            format!(
+                "https://wa.me/{number}?text=RESERVAR-{}",
+                detail.listing.slug
+            )
+        });
+    Ok(Json(TenantDetailView {
+        whatsapp_url,
+        ..detail.into()
+    }))
 }

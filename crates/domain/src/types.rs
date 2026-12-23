@@ -1,3 +1,9 @@
+db_enum!(Channel {
+    Web => "web",
+    Whatsapp => "whatsapp",
+    Admin => "admin",
+});
+
 db_enum!(PaymentMode { Deposit => "deposit", Full => "full" });
 
 db_enum!(

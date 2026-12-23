@@ -23,5 +23,6 @@ pub mod reschedule;
 pub mod self_service;
 pub mod storage;
 pub mod sync;
+pub mod whatsapp_bot_service;
 
 pub use error::{AppError, InfraError};

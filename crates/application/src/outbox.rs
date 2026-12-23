@@ -20,6 +20,7 @@ use crate::{
 };
 
 pub const JOB_EMAIL: &str = "notify.email";
+pub const JOB_WHATSAPP: &str = "notify.whatsapp";
 pub const JOB_CALENDAR_PUSH: &str = "calendar.push";
 pub const JOB_CALENDAR_SYNC: &str = "calendar.sync";
 pub const JOB_CALENDAR_WATCH: &str = "calendar.watch";
@@ -40,6 +41,7 @@ pub const DISPATCHED: &[&str] = &[
     JOB_PAYMENT_REVIEW_ALERT,
     JOB_REFUND_REQUESTED,
     JOB_EMAIL,
+    JOB_WHATSAPP,
     JOB_CALENDAR_PUSH,
     JOB_CALENDAR_SYNC,
     JOB_CALENDAR_WATCH,

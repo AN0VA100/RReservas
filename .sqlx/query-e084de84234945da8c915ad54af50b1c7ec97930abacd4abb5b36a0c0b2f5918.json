@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id AS \"id!\", name AS \"name!\", price_clp AS \"price_clp!\",\n                      duration_mode AS \"duration_mode!\", min_duration_min AS \"min!\",\n                      max_duration_min AS \"max!\", step_min AS \"step!\"\n                 FROM public_services WHERE tenant_id = $1 ORDER BY name, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "public_services",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "public_services",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "price_clp!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "public_services",
+            "name": "price_clp"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "duration_mode!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "public_services",
+            "name": "duration_mode"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "min!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "public_services",
+            "name": "min_duration_min"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "max!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "public_services",
+            "name": "max_duration_min"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "step!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "public_services",
+            "name": "step_min"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "e084de84234945da8c915ad54af50b1c7ec97930abacd4abb5b36a0c0b2f5918"
+}

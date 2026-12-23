@@ -10,8 +10,9 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::{
+    booking::JOB_BOOKING_CREATED,
     booking_ports::StoreResult,
-    outbox::{JOB_EMAIL, JobFailure, NewJob, OutboxJob, OutboxStore},
+    outbox::{JOB_EMAIL, JOB_WHATSAPP, JobFailure, NewJob, OutboxJob, OutboxStore},
     ports::{Toolkit, WrappedKey},
 };
 
@@ -33,7 +34,7 @@ macro_rules! templates {
                 }
             }
 
-            fn parse(value: &str) -> Option<Self> {
+            pub(crate) fn parse(value: &str) -> Option<Self> {
                 match value {
                     $($name => Some(Self::$variant),)+
                     _ => None,
@@ -134,6 +135,40 @@ pub struct BookingNotice {
     pub manage_token: Option<SealedField>,
     /// `operational_reminders` otorgado y no revocado.
     pub reminder_consent: bool,
+    /// Solo en citas hechas por WhatsApp: el número quedó probado al reservar.
+    pub whatsapp: Option<WhatsappContact>,
+}
+
+pub struct WhatsappContact {
+    pub phone: SealedField,
+    pub phone_bidx: [u8; 32],
+}
+
+impl BookingNotice {
+    /// El aviso encolado todavía tiene sentido. El recordatorio exige además consentimiento y
+    /// que la cita siga a la hora para la que se programó.
+    pub(crate) fn still_due(&self, template: Template, job: &OutboxJob) -> bool {
+        template.still_applies(self.status)
+            && (template != Template::Reminder
+                || (self.reminder_consent
+                    && self.start > Timestamp::now()
+                    && job.payload.get("start").and_then(Value::as_i64)
+                        == Some(self.start.as_second())))
+    }
+}
+
+/// Plantilla y cita de un trabajo `notify.*`.
+pub(crate) fn job_notice(job: &OutboxJob) -> Result<(Template, BookingId), JobFailure> {
+    let template = job
+        .payload
+        .get("template")
+        .and_then(Value::as_str)
+        .and_then(Template::parse)
+        .ok_or_else(|| JobFailure {
+            code: "template".to_owned(),
+            permanent: true,
+        })?;
+    Ok((template, BookingId::from_uuid(job.entity()?)))
 }
 
 /// Qué entidad trae el trabajo cuando no es la reserva.
@@ -214,6 +249,28 @@ where
                 },
             )
             .await?;
+        // Al reservar por WhatsApp el bot ya respondió en la conversación.
+        let answered = template == Template::MagicLink && source.job_type == JOB_BOOKING_CREATED;
+        if !template.is_alert()
+            && !answered
+            && self
+                .store
+                .booking_notice(source.tenant_id, booking)
+                .await?
+                .is_some_and(|n| n.whatsapp.is_some())
+        {
+            self.outbox
+                .enqueue_once(
+                    source.tenant_id,
+                    NewJob {
+                        job_type: JOB_WHATSAPP,
+                        dedupe_key: format!("{JOB_WHATSAPP}:{}:{}", template.as_str(), source.id),
+                        payload: json!({ "id": booking.as_uuid(), "template": template.as_str() }),
+                        run_at: None,
+                    },
+                )
+                .await?;
+        }
         Ok(())
     }
 
@@ -234,18 +291,24 @@ where
             return Ok(());
         }
         let start = found.start.as_second();
-        self.outbox
-            .enqueue_once(
-                tenant,
-                NewJob {
-                    job_type: JOB_EMAIL,
-                    dedupe_key: format!("reminder:{}:{start}", booking.as_uuid()),
-                    payload: json!({ "id": booking.as_uuid(), "template": "reminder",
-                                     "start": start }),
-                    run_at: Some(at),
-                },
-            )
-            .await?;
+        let mut channels = vec![(JOB_EMAIL, "reminder")];
+        if found.whatsapp.is_some() {
+            channels.push((JOB_WHATSAPP, "reminder:whatsapp"));
+        }
+        for (job_type, key) in channels {
+            self.outbox
+                .enqueue_once(
+                    tenant,
+                    NewJob {
+                        job_type,
+                        dedupe_key: format!("{key}:{}:{start}", booking.as_uuid()),
+                        payload: json!({ "id": booking.as_uuid(), "template": "reminder",
+                                         "start": start }),
+                        run_at: Some(at),
+                    },
+                )
+                .await?;
+        }
         Ok(())
     }
 
@@ -272,28 +335,11 @@ where
 
     /// Procesa un trabajo `notify.email`.
     pub async fn send(&self, job: &OutboxJob) -> Result<(), JobFailure> {
-        let template = job
-            .payload
-            .get("template")
-            .and_then(Value::as_str)
-            .and_then(Template::parse)
-            .ok_or_else(|| JobFailure {
-                code: "template".to_owned(),
-                permanent: true,
-            })?;
-        let booking = BookingId::from_uuid(job.entity()?);
+        let (template, booking) = job_notice(job)?;
         let Some(found) = self.store.booking_notice(job.tenant_id, booking).await? else {
             return Ok(());
         };
-        if !template.still_applies(found.status) {
-            return Ok(());
-        }
-        if template == Template::Reminder
-            && (!found.reminder_consent
-                || found.start <= Timestamp::now()
-                || job.payload.get("start").and_then(Value::as_i64)
-                    != Some(found.start.as_second()))
-        {
+        if !found.still_due(template, job) {
             return Ok(());
         }
         let recipients = if template.is_alert() {

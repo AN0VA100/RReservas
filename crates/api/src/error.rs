@@ -42,6 +42,7 @@ fn parts(error: &AppError) -> (StatusCode, &'static str) {
         AppError::InvalidSignature => (S::UNAUTHORIZED, "invalid_signature"),
         AppError::Conflict => (S::CONFLICT, "conflict"),
         AppError::BookingNotAllowed => (S::FORBIDDEN, "booking_not_allowed"),
+        AppError::UnpaidLimit => (S::CONFLICT, "unpaid_limit"),
         AppError::SlotTaken => (S::CONFLICT, "slot_taken"),
         AppError::DuplicateIdempotencyKey => (S::CONFLICT, "duplicate_idempotency_key"),
         AppError::PendingRescheduleExists => (S::CONFLICT, "pending_reschedule_exists"),

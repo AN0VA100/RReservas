@@ -2,6 +2,7 @@
 
 use std::{
     net::{IpAddr, Ipv6Addr, SocketAddr},
+    num::NonZeroU32,
     sync::Arc,
     time::Duration,
 };
@@ -14,6 +15,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
+use governor::{DefaultKeyedRateLimiter, Quota, RateLimiter};
 use tower_governor::{
     GovernorError, GovernorLayer,
     governor::{GovernorConfig, GovernorConfigBuilder},
@@ -45,6 +47,8 @@ pub struct RateLimits {
     pub bookings: Option<Limit>,
     pub reschedule: Option<Limit>,
     pub manage: Option<Limit>,
+    /// Mensajes entrantes de WhatsApp por teléfono.
+    pub whatsapp: Option<Limit>,
 }
 
 impl Default for RateLimits {
@@ -55,6 +59,7 @@ impl Default for RateLimits {
             bookings: limit(3_000, 20),
             reschedule: limit(6_000, 10),
             manage: limit(1_000, 30),
+            whatsapp: limit(2_000, 30),
         }
     }
 }
@@ -76,6 +81,7 @@ impl HttpSettings {
                 bookings: None,
                 reschedule: None,
                 manage: None,
+                whatsapp: None,
             },
             openapi_enabled: false,
         }
@@ -122,6 +128,7 @@ pub struct Limiters {
     pub(crate) bookings: Option<Config>,
     pub(crate) reschedule: Option<Config>,
     pub(crate) manage: Option<Config>,
+    phones: Option<Arc<DefaultKeyedRateLimiter<String>>>,
 }
 
 impl Limiters {
@@ -139,6 +146,10 @@ impl Limiters {
             bookings: build(limits.bookings),
             reschedule: build(limits.reschedule),
             manage: build(limits.manage),
+            phones: limits.whatsapp.and_then(|l| {
+                let quota = Quota::with_period(l.every)?.allow_burst(NonZeroU32::new(l.burst)?);
+                Some(Arc::new(RateLimiter::keyed(quota)))
+            }),
         }
     }
 
@@ -156,6 +167,16 @@ impl Limiters {
         {
             config.limiter().retain_recent();
         }
+        if let Some(phones) = &self.phones {
+            phones.retain_recent();
+        }
+    }
+
+    /// El webhook llega desde Meta: se limita por remitente, no por dirección.
+    pub(crate) fn allows_phone(&self, phone: &str) -> bool {
+        self.phones
+            .as_ref()
+            .is_none_or(|l| l.check_key(&phone.to_owned()).is_ok())
     }
 }
 

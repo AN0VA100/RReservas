@@ -1,0 +1,35 @@
+# /etc/systemd/system/booking-api.service (SPEC §9).
+# Instalación: usuario de sistema `app`, binario en /opt/booking-api/ y variables (ver
+# .env.example) en /etc/booking-api/env, propiedad de root con modo 0600. En producción
+# STORAGE_PROVIDER=s3: con ProtectSystem=strict el proceso no puede escribir en disco.
+[Unit]
+Description=API y workers de reservas
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=app
+EnvironmentFile=/etc/booking-api/env
+ExecStart=/opt/booking-api/api
+Restart=on-failure
+RestartSec=5
+# El binario cierra ordenadamente con SIGINT.
+KillSignal=SIGINT
+TimeoutStopSec=30
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+RestrictSUIDSGID=true
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

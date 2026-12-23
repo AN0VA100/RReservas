@@ -641,6 +641,7 @@ async fn each_sensitive_group_is_rate_limited_per_client() {
                 bookings: burst(3),
                 reschedule: burst(3),
                 manage: burst(3),
+                whatsapp: None,
             },
             openapi_enabled: false,
         },

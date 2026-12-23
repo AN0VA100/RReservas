@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT updated_at AS \"at: jiff_sqlx::Timestamp\" FROM whatsapp_sessions\n                WHERE tenant_id IS NULL AND phone_bidx = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "whatsapp_sessions",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e3f6071b2ff35b9496db9356c57401933f00058513f2f6bb18c9f9cc0f901871"
+}

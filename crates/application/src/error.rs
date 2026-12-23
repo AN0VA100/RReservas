@@ -19,6 +19,8 @@ pub enum AppError {
     InvalidSignature,
     #[error("ya existe")]
     Conflict,
+    #[error("ya tienes reservas sin pagar; paga o espera a que venzan")]
+    UnpaidLimit,
     #[error("no es posible reservar en este local")]
     BookingNotAllowed,
     #[error("la hora ya no está disponible")]

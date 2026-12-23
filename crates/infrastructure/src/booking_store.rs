@@ -393,6 +393,72 @@ impl BookingStore for PgBookingStore {
         }))
     }
 
+    async fn public_menu(&self, tenant: TenantId) -> Result<Option<PublicMenu>, AppError> {
+        let Some(tenant_name) = sqlx::query_scalar!(
+            r#"SELECT name AS "name!" FROM public_tenant_catalog WHERE id = $1"#,
+            tenant.as_uuid(),
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(app_error)?
+        else {
+            return Ok(None);
+        };
+        let services = sqlx::query!(
+            r#"SELECT id AS "id!", name AS "name!", price_clp AS "price_clp!",
+                      duration_mode AS "duration_mode!", min_duration_min AS "min!",
+                      max_duration_min AS "max!", step_min AS "step!"
+                 FROM public_services WHERE tenant_id = $1 ORDER BY name, id"#,
+            tenant.as_uuid(),
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(app_error)?
+        .into_iter()
+        .map(|r| {
+            Ok(MenuService {
+                id: ServiceId::from_uuid(r.id),
+                name: r.name,
+                price_clp: r.price_clp,
+                duration_mode: parse(&r.duration_mode)?,
+                min_duration_min: unsigned(r.min)?,
+                max_duration_min: unsigned(r.max)?,
+                step_min: unsigned(r.step)?,
+            })
+        })
+        .collect::<Result<_, AppError>>()?;
+        Ok(Some(PublicMenu {
+            tenant_name,
+            services,
+        }))
+    }
+
+    async fn whatsapp_bookings(
+        &self,
+        phone_bidx: [u8; 32],
+    ) -> Result<Vec<(TenantId, BookingId)>, AppError> {
+        let mut tx = ScopedTx::begin(&self.pool, Scope::System)
+            .await
+            .map_err(app_error)?;
+        let rows = sqlx::query!(
+            r#"SELECT tenant_id AS "tenant_id!", booking_id AS "booking_id!"
+                 FROM app.whatsapp_bookings($1)"#,
+            &phone_bidx[..],
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(app_error)?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                (
+                    TenantId::from_uuid(r.tenant_id),
+                    BookingId::from_uuid(r.booking_id),
+                )
+            })
+            .collect())
+    }
+
     async fn schedule_availability(&self, horizon_days: u8) -> Result<(), AppError> {
         let mut tx = self.pool.begin().await.map_err(app_error)?;
         sqlx::query!("SELECT set_config('app.scope', 'system_worker', true)")
@@ -671,6 +737,17 @@ impl BookingTx for PgBookingTx {
         .map_err(app_error)
     }
 
+    async fn unpaid_whatsapp_bookings(&mut self, phone_bidx: [u8; 32]) -> Result<u32, AppError> {
+        let count = sqlx::query_scalar!(
+            r#"SELECT app.unpaid_whatsapp_bookings($1) AS "count!""#,
+            &phone_bidx[..],
+        )
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(app_error)?;
+        unsigned(count)
+    }
+
     async fn reject_pending_reschedules(
         &mut self,
         booking: BookingId,
@@ -741,7 +818,7 @@ impl BookingTx for PgBookingTx {
                  channel, service_id, requested_start_at, requested_end_at, total_price_clp,
                  deposit_amount_clp, amount_due_now_clp, payment_mode, status, hold_expires_at,
                  manage_token_hash, customer_notes_enc, idempotency_key, manage_token_enc)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'web', $10, $11, $12, $13, $14, $15,
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $23, $10, $11, $12, $13, $14, $15,
                  $16, $17, $18, $19, $20, $21, $22)",
             b.id.as_uuid(),
             b.tenant_id.as_uuid(),
@@ -765,6 +842,7 @@ impl BookingTx for PgBookingTx {
             b.customer_notes_enc,
             b.idempotency_key,
             b.manage_token_enc,
+            b.channel.as_str(),
         )
         .execute(&mut *self.tx)
         .await
@@ -870,7 +948,7 @@ impl BookingTx for PgBookingTx {
         sqlx::query!(
             "INSERT INTO privacy_consents (id, tenant_id, account_id, booking_id, purpose,
                  granted, policy_version, text_sha256, channel, recorded_at)
-             VALUES ($1, $2, $3, $4, $5, true, $6, $7, 'web', now())",
+             VALUES ($1, $2, $3, $4, $5, true, $6, $7, $8, now())",
             Uuid::new_v4(),
             tenant,
             c.account_id.map(domain::AccountId::as_uuid),
@@ -878,6 +956,7 @@ impl BookingTx for PgBookingTx {
             c.purpose.as_str(),
             c.policy_version,
             &c.text_sha256[..],
+            c.channel.as_str(),
         )
         .execute(&mut *self.tx)
         .await

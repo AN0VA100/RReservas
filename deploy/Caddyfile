@@ -1,0 +1,50 @@
+# Proxy TLS delante de la API (SPEC §9). Caddy obtiene y renueva los certificados solo.
+#
+# `rate_limit` no viene en Caddy: requiere compilarlo con el módulo
+#   xcaddy build --with github.com/mholt/caddy-ratelimit
+# Variables: API_DOMAIN (p. ej. api.ejemplo.cl). Validar con `caddy validate`.
+#
+# Sin registro de accesos a propósito: las rutas /manage/{token} llevan secretos.
+{
+	order rate_limit before basic_auth
+}
+
+{$API_DOMAIN} {
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+		-Server
+	}
+
+	# Primer filtro por dirección; la API aplica además sus propios límites por grupo.
+	# Los avisos de proveedores (Meta, pagos, Google) llegan desde pocas direcciones y se
+	# autentican por firma: quedan fuera.
+	rate_limit {
+		zone auth {
+			match {
+				path /api/v1/auth/*
+			}
+			key {remote_host}
+			events 40
+			window 1m
+		}
+		zone general {
+			match {
+				not path /api/v1/webhooks/*
+			}
+			key {remote_host}
+			events 600
+			window 1m
+		}
+	}
+
+	request_body {
+		max_size 1MB
+	}
+
+	# Caddy reemplaza el X-Forwarded-For del cliente; la API solo lo cree desde loopback.
+	reverse_proxy 127.0.0.1:8080
+}

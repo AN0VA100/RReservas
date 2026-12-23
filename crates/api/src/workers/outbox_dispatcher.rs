@@ -20,7 +20,7 @@ use infrastructure::outbox_store::PgOutboxStore;
 use serde_json::json;
 use tokio::task::JoinHandle;
 
-use crate::{Notifications, Sync};
+use crate::{Notifications, Sync, WhatsAppBot};
 
 /// Trabajos por local y pasada: deben terminar antes de darse por abandonados.
 const BATCH: u32 = 10;
@@ -38,15 +38,22 @@ pub struct OutboxDispatcher {
     outbox: Arc<PgOutboxStore>,
     notifications: Notifications,
     sync: Sync,
+    whatsapp: Option<WhatsAppBot>,
     worker: Arc<str>,
 }
 
 impl OutboxDispatcher {
-    pub fn new(outbox: Arc<PgOutboxStore>, notifications: Notifications, sync: Sync) -> Self {
+    pub fn new(
+        outbox: Arc<PgOutboxStore>,
+        notifications: Notifications,
+        sync: Sync,
+        whatsapp: Option<WhatsAppBot>,
+    ) -> Self {
         Self {
             outbox,
             notifications,
             sync,
+            whatsapp,
             worker: format!("outbox-{}", uuid::Uuid::new_v4().simple()).into(),
         }
     }
@@ -186,6 +193,11 @@ impl OutboxDispatcher {
             // Sin correo ni calendario asociados.
             JOB_BOOKING_REJECTED | JOB_RESCHEDULE_REQUESTED | JOB_REFUND_REQUESTED => Ok(()),
             JOB_EMAIL => self.notifications.send(job).await,
+            // Sin WhatsApp en este despliegue no queda a quién avisar.
+            JOB_WHATSAPP => match &self.whatsapp {
+                Some(bot) => bot.notify(job).await,
+                None => Ok(()),
+            },
             JOB_CALENDAR_PUSH => self.sync.push(tenant, booking()?).await,
             JOB_CALENDAR_SYNC => self.sync.sync_job(job).await,
             JOB_CALENDAR_WATCH => self.sync.watch_job(job).await,

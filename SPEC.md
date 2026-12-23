@@ -349,6 +349,11 @@ El perfil y el checklist usan `CatalogWrite` (`owner`/`admin`).
 - Únicos parciales en `calendar_sync_states`: un calendario general por local y uno por recurso.
 - `app.tenants_with_outbox_work(text[])` y `app.tenants_with_calendars()` (`SECURITY DEFINER`).
 
+### `0013_whatsapp.sql`
+- Único parcial en `tenant_integrations (external_account_id) WHERE provider = 'whatsapp'`: un número propio identifica a un local.
+- `app.whatsapp_bookings(phone_bidx)` (`SECURITY DEFINER`, scope `system_worker`): citas futuras hechas por WhatsApp desde ese número; solo identificadores.
+- `app.unpaid_whatsapp_bookings(phone_bidx)` (`SECURITY DEFINER`, scope `booking_create`): cuenta las reservas sin pagar o sin aprobar, serializando por local y número.
+
 ---
 
 ## 8. Privacidad por Diseño (Ley N° 21.719)
@@ -397,6 +402,14 @@ El perfil y el checklist usan `CatalogWrite` (`owner`/`admin`).
 - **Correo:** `EMAIL_PROVIDER=dev|resend`. Recordatorio 24 h antes, solo con el consentimiento opcional `operational_reminders` (casilla no premarcada).
 - **Webpay:** credenciales por local `commerce_code` + `api_key`. `CheckoutResponse.token_ws` se envía por `POST` a `redirect_url`. Un retorno con `TBK_TOKEN` o `TBK_ORDEN_COMPRA` nunca confirma. Una sola pasarela activa por despliegue (`PAYMENT_PROVIDER`).
 - **Google Calendar:** credenciales por local `client_id`, `client_secret`, `refresh_token`. Un calendario por profesional más uno general (sin recurso, bloquea todo el local): `GET|POST /admin/tenants/:tid/integrations/google_calendar/calendars` y `DELETE .../:id` (`integrations:write` + Step-Up). Sin `PUBLIC_API_URL` no hay avisos `watch`; se sincroniza cada 15 minutos.
+
+### WhatsApp (decisiones de la Fase 9)
+- **Número central:** `WHATSAPP_PROVIDER=disabled|dev|meta`; credenciales del despliegue. Un local con número propio usará `tenant_integrations.external_account_id` (`phone_number_id`).
+- **Link de pago:** el enlace de gestión (`/manage/{token}`), donde se abre el cobro; vale para las tres pasarelas. El bot cobra siempre el abono.
+- **Alcance por número:** solo ve, reagenda y recibe avisos de las reservas hechas por WhatsApp desde ese número. Las de la web se gestionan con su enlace.
+- **Recordatorio:** el bot pregunta aparte, opcional y sin premarcar (`operational_reminders`).
+- **Abuso:** máximo 2 reservas sin pagar o sin aprobar por teléfono y local (`409 unpaid_limit`), además del límite de mensajes por número.
+- **Avisos:** texto libre dentro de las 24 h del último mensaje del cliente; fuera, plantilla *Utilidad* con local, servicio, fecha y enlace.
 
 ---
 

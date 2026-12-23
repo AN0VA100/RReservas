@@ -9,7 +9,7 @@ use domain::{
     contact::{Email, PhoneE164},
     rbac::{AccessError, Actor, AuthStrength, MemberActor, Permission, Target, authorize},
     slots::{Buffers, ServiceTiming, Slot, TimeRange},
-    types::{ActorType, ConsentType, KeyScope, PaymentMode, PrivacyPurpose},
+    types::{ActorType, Channel, ConsentType, KeyScope, PaymentMode, PrivacyPurpose},
 };
 use jiff::{
     SignedDuration, Timestamp,
@@ -29,6 +29,8 @@ use crate::{
 /// Días que abarca como máximo una consulta de disponibilidad.
 pub const MAX_AVAILABILITY_DAYS: i32 = 31;
 const MAX_NOTES_CHARS: usize = 2_000;
+/// Reservas sin pagar o sin aprobar que un número de WhatsApp puede tener en un local.
+pub const MAX_UNPAID_WHATSAPP: u32 = 2;
 
 pub const JOB_BOOKING_CREATED: &str = "booking.created";
 pub const JOB_BOOKING_APPROVED: &str = "booking.approved";
@@ -98,6 +100,8 @@ pub struct ClientMeta {
 }
 
 pub struct BookingRequest {
+    /// `Web` o `Whatsapp`; este último exige teléfono.
+    pub channel: Channel,
     pub service_id: ServiceId,
     pub addon_ids: Vec<AddonId>,
     /// Solo para servicios de duración variable.
@@ -163,6 +167,14 @@ pub(crate) fn timezone(name: &str) -> Result<TimeZone, AppError> {
 pub(crate) fn shift(t: Timestamp, seconds: i64) -> Result<Timestamp, AppError> {
     t.checked_add(SignedDuration::from_secs(seconds))
         .map_err(|_| AppError::InvalidInput("fecha fuera de rango"))
+}
+
+/// Medianoche UTC de una fecha; con margen, sirve para cualquier zona horaria.
+pub(crate) fn midnight_utc(date: Date) -> Result<Timestamp, AppError> {
+    date.to_datetime(Time::midnight())
+        .to_zoned_datetime(TimeZone::UTC)
+        .map(|z| z.timestamp())
+        .map_err(|_| AppError::InvalidInput("rango de fechas"))
 }
 
 /// Ventana a leer para juzgar un bloque: un día de margen a cada lado, así la carga de cada
@@ -344,6 +356,27 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
         }
     }
 
+    /// Nombre y servicios de un local publicado.
+    pub async fn menu(&self, slug: &str) -> Result<PublicMenu, AppError> {
+        let tenant = self
+            .store
+            .public_tenant(slug)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        self.store
+            .public_menu(tenant)
+            .await?
+            .ok_or(AppError::NotFound)
+    }
+
+    /// Citas futuras hechas por WhatsApp desde ese número.
+    pub async fn of_whatsapp_phone(
+        &self,
+        phone_bidx: [u8; 32],
+    ) -> Result<Vec<(TenantId, BookingId)>, AppError> {
+        self.store.whatsapp_bookings(phone_bidx).await
+    }
+
     pub async fn availability(
         &self,
         slug: &str,
@@ -363,15 +396,9 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
             .await?
             .ok_or(AppError::NotFound)?;
         // Margen en UTC que cubre cualquier zona horaria del rango local pedido.
-        let utc = |date: Date| {
-            date.to_datetime(Time::midnight())
-                .to_zoned_datetime(TimeZone::UTC)
-                .map(|z| z.timestamp())
-                .map_err(|_| AppError::InvalidInput("rango de fechas"))
-        };
         let window = TimeRange::new(
-            shift(utc(query.from)?, -2 * 86_400)?,
-            shift(utc(query.to)?, 3 * 86_400)?,
+            shift(midnight_utc(query.from)?, -2 * 86_400)?,
+            shift(midnight_utc(query.to)?, 3 * 86_400)?,
         )?;
         let schedule = self
             .store
@@ -550,6 +577,12 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
         if tx.is_booking_blocked(email_bidx, phone_bidx).await? {
             return Err(AppError::BookingNotAllowed);
         }
+        if request.channel == Channel::Whatsapp {
+            let phone = phone_bidx.ok_or(AppError::InvalidInput("guest.phone"))?;
+            if tx.unpaid_whatsapp_bookings(phone).await? >= MAX_UNPAID_WHATSAPP {
+                return Err(AppError::UnpaidLimit);
+            }
+        }
 
         let settings = tx.tenant_settings().await?;
         let service = tx
@@ -600,6 +633,7 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
         let booking = NewBooking {
             id,
             tenant_id: tenant,
+            channel: request.channel,
             customer_id,
             subject_key: key.id.as_uuid(),
             guest_name_enc: self.seal(
@@ -764,6 +798,7 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
                 id,
                 &NewPrivacyConsent {
                     account_id: customer.map(|c| c.account_id),
+                    channel: request.channel,
                     purpose: PrivacyPurpose::OperationalReminders,
                     policy_version: document.version.clone(),
                     text_sha256: self.tools.sha256(document.text.as_bytes()),
@@ -777,6 +812,7 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
                 id,
                 &NewPrivacyConsent {
                     account_id: customer.map(|c| c.account_id),
+                    channel: request.channel,
                     purpose: PrivacyPurpose::SensitiveDataProcessing,
                     policy_version: document.version.clone(),
                     text_sha256: self.tools.sha256(document.text.as_bytes()),

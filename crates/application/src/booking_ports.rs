@@ -11,7 +11,7 @@ use domain::{
     money::DepositRule,
     reschedule::{RescheduleOrigin, RescheduleRequestStatus},
     slots::{Buffers, TimeRange},
-    types::{AllocationMode, ConsentType, DurationMode, PaymentMode, PrivacyPurpose},
+    types::{AllocationMode, Channel, ConsentType, DurationMode, PaymentMode, PrivacyPurpose},
 };
 use jiff::{Timestamp, civil::Date};
 use uuid::Uuid;
@@ -100,9 +100,26 @@ pub struct PublicSchedule {
     pub agenda: Agenda,
 }
 
+/// Lo que el directorio muestra de un local para elegir qué reservar.
+pub struct PublicMenu {
+    pub tenant_name: String,
+    pub services: Vec<MenuService>,
+}
+
+pub struct MenuService {
+    pub id: ServiceId,
+    pub name: String,
+    pub price_clp: i64,
+    pub duration_mode: DurationMode,
+    pub min_duration_min: u32,
+    pub max_duration_min: u32,
+    pub step_min: u32,
+}
+
 pub struct NewBooking {
     pub id: BookingId,
     pub tenant_id: TenantId,
+    pub channel: Channel,
     pub customer_id: Option<CustomerId>,
     pub subject_key: Uuid,
     pub guest_name_enc: Option<Vec<u8>>,
@@ -156,6 +173,7 @@ pub struct NewBookingConsent {
 }
 
 pub struct NewPrivacyConsent {
+    pub channel: Channel,
     pub account_id: Option<AccountId>,
     pub purpose: PrivacyPurpose,
     pub policy_version: String,
@@ -257,6 +275,15 @@ pub trait BookingStore: Send + Sync + 'static {
         service: ServiceId,
         window: TimeRange,
     ) -> impl Future<Output = StoreResult<Option<PublicSchedule>>> + Send;
+    fn public_menu(
+        &self,
+        tenant: TenantId,
+    ) -> impl Future<Output = StoreResult<Option<PublicMenu>>> + Send;
+    /// `(local, cita)` de las citas futuras hechas por WhatsApp desde ese número.
+    fn whatsapp_bookings(
+        &self,
+        phone_bidx: [u8; 32],
+    ) -> impl Future<Output = StoreResult<Vec<(TenantId, BookingId)>>> + Send;
     /// Encola los locales publicados cuyo horizonte proyectado quedó corto o desfasado.
     fn schedule_availability(
         &self,
@@ -312,6 +339,13 @@ pub trait BookingTx {
         email_bidx: Option<[u8; 32]>,
         phone_bidx: Option<[u8; 32]>,
     ) -> impl Future<Output = StoreResult<bool>> + Send;
+
+    /// Reservas de ese número sin pagar o sin aprobar en el local. Serializa a quien reserva
+    /// dos veces a la vez.
+    fn unpaid_whatsapp_bookings(
+        &mut self,
+        phone_bidx: [u8; 32],
+    ) -> impl Future<Output = StoreResult<u32>> + Send;
 
     /// Cierra la solicitud pendiente de una cita que el local ya movió.
     fn reject_pending_reschedules(

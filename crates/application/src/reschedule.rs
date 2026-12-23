@@ -7,17 +7,17 @@ use domain::{
     booking::{BookingEvent, BookingStatus},
     rbac::{Actor, Permission, Target, authorize},
     reschedule::{RescheduleOrigin, RescheduleRequestStatus, authorize_staff_direct},
-    slots::{Buffers, TimeRange},
+    slots::{Buffers, ServiceTiming, TimeRange},
     types::ActorType,
 };
-use jiff::Timestamp;
+use jiff::{Timestamp, civil::Date};
 
 use crate::{
     AppError,
     audit::{AuditEntry, AuditMetadata},
     booking::{
-        allocations_for, around, booking_target, check_free, member_entry, member_of, shift,
-        slot_for,
+        allocations_for, around, booking_target, check_free, member_entry, member_of, midnight_utc,
+        shift, slot_for, timezone,
     },
     booking_ports::*,
     ports::{Principal, StaffContext},
@@ -169,6 +169,65 @@ fn validate_proposal(proposal: &Proposal) -> Result<(), AppError> {
 impl<S: BookingStore> RescheduleService<S> {
     pub fn new(store: Arc<S>) -> Self {
         Self { store }
+    }
+
+    /// Horas libres a las que podría moverse la cita, con su misma duración y recursos. Es
+    /// orientativo: pedirlas no reserva nada.
+    pub async fn options(
+        &self,
+        client: Client,
+        from: Date,
+        to: Date,
+    ) -> Result<(String, Vec<TimeRange>), AppError> {
+        let (tenant, id) = client.booking();
+        let mut tx = self.store.begin(client.context()).await?;
+        let booking = tx.booking(id, false).await?.ok_or(AppError::NotFound)?;
+        let allocations = tx.allocations(id).await?;
+        authorize(
+            &client.actor(),
+            Permission::RescheduleRequest,
+            &booking_target(&booking, &allocations),
+        )?;
+        drop(tx);
+        let window = TimeRange::new(
+            shift(midnight_utc(from)?, -2 * 86_400)?,
+            shift(midnight_utc(to)?, 3 * 86_400)?,
+        )?;
+        let schedule = self
+            .store
+            .public_schedule(tenant, booking.service_id, window)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        let tz = timezone(&schedule.timezone)?;
+        let seconds = booking.service.end().as_second() - booking.service.start().as_second();
+        let timing = ServiceTiming {
+            duration_min: u32::try_from(seconds / 60)
+                .map_err(|_| AppError::InvalidInput("duración"))?,
+            buffers: Buffers::resolve(
+                schedule.service.buffer_before_min,
+                schedule.service.buffer_after_min,
+                schedule.buffers,
+            ),
+            step_min: schedule.service.step_min,
+        };
+        let resources = current_resources(&allocations);
+        let now = Timestamp::now();
+        let mut slots = Vec::new();
+        let mut date = from;
+        while date <= to {
+            slots.extend(
+                schedule
+                    .agenda
+                    .open_slots(&tz, date, timing, &schedule.requirements, &resources)?
+                    .into_iter()
+                    .map(|s| s.service)
+                    .filter(|s| s.start() > now && *s != booking.service),
+            );
+            date = date
+                .tomorrow()
+                .map_err(|_| AppError::InvalidInput("rango de fechas"))?;
+        }
+        Ok((schedule.timezone, slots))
     }
 
     /// Solo registra la solicitud: no toca asignaciones ni reserva el horario propuesto.

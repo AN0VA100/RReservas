@@ -3,7 +3,7 @@
 
 use application::{
     booking_ports::StoreResult,
-    notifications::{BookingNotice, NotificationStore, Related, SealedField},
+    notifications::{BookingNotice, NotificationStore, Related, SealedField, WhatsappContact},
     ports::WrappedKey,
 };
 use domain::{BookingId, EncryptionKeyId, TenantId};
@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     app_error,
-    booking_store::{parse, scope_of_key},
+    booking_store::{corrupt, parse, scope_of_key},
     outbox_store::worker_tx,
 };
 
@@ -41,6 +41,7 @@ impl NotificationStore for PgNotificationStore {
                         WHERE i.tenant_id = b.tenant_id AND i.booking_id = b.id
                           AND i.item_type = 'base_service' LIMIT 1) AS "service_name?",
                       b.guest_email_enc, b.manage_token_enc,
+                      b.channel, b.guest_phone_e164_enc, b.guest_phone_bidx,
                       sk.id AS subject_key_id, sk.scope_type AS subject_scope,
                       sk.scope_id AS subject_scope_id, sk.kek_version AS subject_kek,
                       sk.algorithm AS subject_algorithm, sk.wrapped_dek AS subject_wrapped,
@@ -107,6 +108,17 @@ impl NotificationStore for PgNotificationStore {
             }
             _ => None,
         };
+        let whatsapp = match (r.guest_phone_e164_enc, r.guest_phone_bidx) {
+            (Some(sealed), Some(bidx)) if r.channel == "whatsapp" => Some(WhatsappContact {
+                phone: SealedField {
+                    key: subject.clone(),
+                    context: format!("bookings.guest_phone_e164_enc:{row_id}"),
+                    sealed,
+                },
+                phone_bidx: bidx.try_into().map_err(|_| corrupt("bidx"))?,
+            }),
+            _ => None,
+        };
         let address = [r.address, r.commune]
             .into_iter()
             .filter(|p| !p.is_empty())
@@ -127,6 +139,7 @@ impl NotificationStore for PgNotificationStore {
                 sealed,
             }),
             reminder_consent: r.reminders,
+            whatsapp,
         }))
     }
 

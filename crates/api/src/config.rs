@@ -5,6 +5,7 @@ use std::{env, fs, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use application::{
     audit::AuditMetadata,
     booking::{LegalDocument, LegalDocuments},
+    whatsapp_bot_service::BotSettings,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use infrastructure::{
@@ -23,13 +24,18 @@ use infrastructure::{
     storage::{LocalStorageProvider, S3Settings, S3StorageProvider, Storage},
     store::PgAuthStore,
     toolkit::CryptoToolkit,
+    whatsapp::{
+        Messenger,
+        dev::DevWhatsApp,
+        meta::{MetaWhatsApp, WebhookKeys},
+    },
 };
 use jiff::SignedDuration;
 use sqlx::postgres::PgPoolOptions;
 use thiserror::Error;
 use zeroize::Zeroizing;
 
-use crate::{AppState, Integrations, SharedState, http::HttpSettings};
+use crate::{AppState, Integrations, SharedState, WhatsAppChannel, http::HttpSettings};
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -208,12 +214,60 @@ fn integrations() -> Result<Integrations, ConfigError> {
     // Sin URL pública no hay avisos de Google: se sincroniza solo periódicamente.
     let calendar = GoogleCalendarProvider::new(public_api_url()?)
         .map_err(|_| ConfigError::Invalid("PUBLIC_API_URL"))?;
+    let whatsapp = whatsapp(&app_url)?;
     Ok(Integrations {
+        whatsapp,
         email,
         app_url,
         calendar: calendar.into(),
         payment_return_url: https_optional("PAYMENT_RETURN_URL")?,
     })
+}
+
+/// `WHATSAPP_PROVIDER`: `disabled` (por defecto), `dev` (no envía nada fuera) o `meta`.
+fn whatsapp(app_url: &str) -> Result<Option<WhatsAppChannel>, ConfigError> {
+    let provider = optional("WHATSAPP_PROVIDER", "disabled".to_owned())?;
+    let messenger = match provider.as_str() {
+        "disabled" => return Ok(None),
+        "dev" => Messenger::Dev(Arc::new(DevWhatsApp::default())),
+        "meta" => {
+            https_url(app_url, "PUBLIC_APP_URL")?;
+            let token = Zeroizing::new(required("WHATSAPP_ACCESS_TOKEN")?);
+            let version = optional("WHATSAPP_API_VERSION", "v23.0".to_owned())?;
+            let client = MetaWhatsApp::new(&token, &version)
+                .map_err(|_| ConfigError::Invalid("WHATSAPP_API_VERSION"))?;
+            Messenger::Meta(Arc::new(client))
+        }
+        _ => return Err(ConfigError::Invalid("WHATSAPP_PROVIDER")),
+    };
+    let digits = |name: &'static str, value: String| {
+        value
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+            .then_some(value)
+            .ok_or(ConfigError::Invalid(name))
+    };
+    let secret = Zeroizing::new(required("WHATSAPP_APP_SECRET")?);
+    let public_number = digits(
+        "WHATSAPP_NUMBER",
+        optional("WHATSAPP_NUMBER", String::new())?,
+    )?;
+    Ok(Some(WhatsAppChannel {
+        webhook: WebhookKeys::new(
+            Zeroizing::new(secret.as_bytes().to_vec()),
+            Zeroizing::new(required("WHATSAPP_VERIFY_TOKEN")?),
+        ),
+        messenger,
+        settings: BotSettings {
+            phone_number_id: digits(
+                "WHATSAPP_PHONE_NUMBER_ID",
+                required("WHATSAPP_PHONE_NUMBER_ID")?,
+            )?,
+            app_url: app_url.to_owned(),
+            template_language: optional("WHATSAPP_TEMPLATE_LANG", "es".to_owned())?,
+        },
+        public_number: (!public_number.is_empty()).then_some(public_number),
+    }))
 }
 
 /// Sin secreto configurado se usa uno aleatorio: nadie puede firmar avisos desde fuera.

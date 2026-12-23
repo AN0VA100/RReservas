@@ -27,6 +27,7 @@ use application::{
     reschedule::RescheduleService,
     self_service::SelfService,
     sync::SyncService,
+    whatsapp_bot_service::{BotSettings, WhatsAppBotService},
 };
 use axum::{
     Router,
@@ -51,6 +52,7 @@ use infrastructure::{
     store::PgAuthStore,
     sync_store::PgSyncStore,
     toolkit::CryptoToolkit,
+    whatsapp::{Messenger, meta::WebhookKeys, store::PgWhatsAppStore},
 };
 use jiff::SignedDuration;
 use sqlx::PgPool;
@@ -83,6 +85,29 @@ pub type Notifications = NotificationService<
 
 pub type Sync = SyncService<PgSyncStore, PgOnboardingStore, CryptoToolkit, Calendar, PgOutboxStore>;
 
+pub type WhatsAppBot = WhatsAppBotService<
+    PgBookingStore,
+    CryptoToolkit,
+    PgWhatsAppStore,
+    PgNotificationStore,
+    Messenger,
+>;
+
+/// Cómo se conecta el número central de este despliegue.
+pub struct WhatsAppChannel {
+    pub webhook: WebhookKeys,
+    pub messenger: Messenger,
+    pub settings: BotSettings,
+    /// Dígitos del número, para los enlaces `wa.me`.
+    pub public_number: Option<String>,
+}
+
+pub struct WhatsApp {
+    pub bot: WhatsAppBot,
+    pub webhook: WebhookKeys,
+    pub public_number: Option<String>,
+}
+
 /// Lo que sale de este despliegue además de los pagos. Por defecto no sale nada: bandeja de
 /// desarrollo y sin calendario externo.
 pub struct Integrations {
@@ -92,6 +117,7 @@ pub struct Integrations {
     pub calendar: Calendar,
     /// Página a la que vuelve el cliente tras pagar en Webpay.
     pub payment_return_url: Option<String>,
+    pub whatsapp: Option<WhatsAppChannel>,
 }
 
 impl Default for Integrations {
@@ -101,6 +127,7 @@ impl Default for Integrations {
             app_url: "http://localhost:5173".to_owned(),
             calendar: Calendar::Disabled,
             payment_return_url: None,
+            whatsapp: None,
         }
     }
 }
@@ -134,6 +161,8 @@ pub struct AppState {
     pub notifications: Notifications,
     pub sync: Sync,
     pub payment_return_url: Option<String>,
+    /// Ausente si el despliegue no tiene WhatsApp.
+    pub whatsapp: Option<WhatsApp>,
     tools: Arc<CryptoToolkit>,
     pub attachments: Attachments,
     pub privacy: Privacy,
@@ -190,6 +219,7 @@ impl AppState {
             notifications,
             sync,
             payment_return_url: defaults.payment_return_url,
+            whatsapp: None,
             tools: Arc::clone(&tools),
             pool: pool.clone(),
             http,
@@ -226,7 +256,7 @@ impl AppState {
         }
     }
 
-    /// Conecta los proveedores de correo y calendario.
+    /// Conecta los proveedores de correo, calendario y WhatsApp.
     #[must_use]
     pub fn with_integrations(mut self, integrations: Integrations) -> Self {
         (self.notifications, self.sync) = outbound(
@@ -237,6 +267,19 @@ impl AppState {
             integrations.calendar,
         );
         self.payment_return_url = integrations.payment_return_url;
+        self.whatsapp = integrations.whatsapp.map(|channel| WhatsApp {
+            bot: WhatsAppBotService::new(
+                self.bookings.clone(),
+                self.reschedules.clone(),
+                Arc::clone(&self.tools),
+                Arc::new(PgWhatsAppStore::new(self.pool.clone())),
+                Arc::new(PgNotificationStore::new(self.pool.clone())),
+                Arc::new(channel.messenger),
+                channel.settings,
+            ),
+            webhook: channel.webhook,
+            public_number: channel.public_number,
+        });
         self
     }
 
@@ -247,6 +290,7 @@ impl AppState {
             Arc::new(PgOutboxStore::new(self.pool.clone())),
             self.notifications.clone(),
             self.sync.clone(),
+            self.whatsapp.as_ref().map(|w| w.bot.clone()),
         )
     }
 
@@ -324,6 +368,7 @@ pub fn router(state: SharedState, zones: Zones) -> Router {
         .merge(limited(manage, &limits.manage))
         .merge(routes::onboarding::signup())
         .merge(routes::webhooks::router())
+        .merge(routes::whatsapp::router())
         .merge(limited(routes::webhooks::webpay(), &limits.manage))
         .merge(routes::system::health())
         .nest("/me", guard(&state, me, Audience::Customer))

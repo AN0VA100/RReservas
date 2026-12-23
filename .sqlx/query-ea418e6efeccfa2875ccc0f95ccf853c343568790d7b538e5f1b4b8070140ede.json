@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE whatsapp_sessions\n                SET state = $2, draft_payload = $3, expires_at = $4, last_message_id = $5,\n                    updated_at = now()\n              WHERE tenant_id IS NULL AND phone_bidx = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Text",
+        "Jsonb",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ea418e6efeccfa2875ccc0f95ccf853c343568790d7b538e5f1b4b8070140ede"
+}
