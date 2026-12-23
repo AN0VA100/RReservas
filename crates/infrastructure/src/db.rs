@@ -3,8 +3,11 @@
 
 use std::ops::{Deref, DerefMut};
 
+use application::InfraError;
 use domain::{AccountId, BookingId, BreakGlassGrantId, CustomerId, MemberId, TenantId, rbac::Role};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+
+use crate::db_error;
 
 /// Contexto de sesión completo de una transacción.
 #[derive(Debug, Clone, Copy)]
@@ -125,6 +128,22 @@ impl Scope {
         }
         Ok(())
     }
+}
+
+/// El rol de conexión no debe poder saltarse RLS: ni superusuario, ni `BYPASSRLS`, ni dueño de
+/// las tablas (un dueño puede quitar `FORCE`).
+pub async fn check_runtime_role(pool: &PgPool) -> Result<bool, InfraError> {
+    sqlx::query_scalar!(
+        r#"SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb
+                       OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n
+                                    ON n.oid = c.relnamespace
+                                   WHERE n.nspname = 'public' AND c.relkind = 'r'
+                                     AND pg_has_role(r.oid, c.relowner, 'MEMBER'))) AS "safe!"
+             FROM pg_roles r WHERE r.rolname = current_user"#
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| db_error(&e))
 }
 
 /// Transacción con contexto fijado. Se revierte si no se llama a [`ScopedTx::commit`].

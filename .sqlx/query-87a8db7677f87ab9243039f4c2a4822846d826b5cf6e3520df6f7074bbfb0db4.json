@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb\n                       OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n\n                                    ON n.oid = c.relnamespace\n                                   WHERE n.nspname = 'public' AND c.relkind = 'r'\n                                     AND pg_has_role(r.oid, c.relowner, 'MEMBER'))) AS \"safe!\"\n             FROM pg_roles r WHERE r.rolname = current_user",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "safe!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "87a8db7677f87ab9243039f4c2a4822846d826b5cf6e3520df6f7074bbfb0db4"
+}

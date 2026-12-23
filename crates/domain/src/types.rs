@@ -129,6 +129,7 @@ db_enum!(DataCategory {
     SensitiveNotes => "sensitive_notes",
     ExpiredDrafts => "expired_drafts",
     WhatsappSessions => "whatsapp_sessions",
+    GuestContacts => "guest_contacts",
     AuditLogs => "audit_logs",
     AccountingRecords => "accounting_records",
 });

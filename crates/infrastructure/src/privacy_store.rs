@@ -2,7 +2,7 @@
 
 use application::{
     AppError, attachments::AttachmentRecord, booking_ports::SealedNote, ports::WrappedKey,
-    privacy_ports::*,
+    privacy::JOB_PRIVACY_DELETE_FILE, privacy_ports::*,
 };
 use domain::{
     AccountId, BookingId, CustomerId, EncryptionKeyId, TenantId,
@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::{
     app_error,
     attachment_store::AttachmentRow,
-    booking_store::{PgBookingStore, PgBookingTx, parse, scope_of_key, unsigned},
+    booking_store::{PgBookingStore, PgBookingTx, corrupt, parse, scope_of_key, unsigned},
     db::{Scope, ScopedTx},
 };
 
@@ -127,7 +127,11 @@ impl RequestRow {
 }
 
 impl PgBookingTx {
-    async fn request_rows(&mut self, only: Option<Uuid>) -> Result<Vec<RequestRecord>, AppError> {
+    async fn request_rows(
+        &mut self,
+        only: Option<Uuid>,
+        page: Option<Option<Uuid>>,
+    ) -> Result<Vec<RequestRecord>, AppError> {
         sqlx::query_as!(
             RequestRow,
             r#"SELECT id, tenant_id, account_id, subject_booking_id, request_type, status,
@@ -135,9 +139,14 @@ impl PgBookingTx {
                       legal_due_at AS "legal_due_at: jiff_sqlx::Timestamp",
                       completed_at AS "completed_at: jiff_sqlx::Timestamp",
                       resolution_summary, export_storage_key
-                 FROM data_subject_requests WHERE $1::uuid IS NULL OR id = $1
-                ORDER BY received_at DESC, id"#,
+                 FROM data_subject_requests
+                WHERE ($1::uuid IS NULL OR id = $1)
+                  AND ($2::uuid IS NULL OR (received_at, id) <
+                       (SELECT p.received_at, p.id FROM data_subject_requests p WHERE p.id = $2))
+                ORDER BY received_at DESC, id DESC LIMIT $3"#,
             only,
+            page.flatten(),
+            page.map(|_| 500_i64),
         )
         .fetch_all(&mut *self.tx)
         .await
@@ -248,11 +257,15 @@ impl PrivacyTx for PgBookingTx {
     }
 
     async fn requests(&mut self) -> Result<Vec<RequestRecord>, AppError> {
-        self.request_rows(None).await
+        self.request_rows(None, None).await
+    }
+
+    async fn requests_page(&mut self, after: Option<Uuid>) -> Result<Vec<RequestRecord>, AppError> {
+        self.request_rows(None, Some(after)).await
     }
 
     async fn request(&mut self, id: Uuid) -> Result<Option<RequestRecord>, AppError> {
-        Ok(self.request_rows(Some(id)).await?.pop())
+        Ok(self.request_rows(Some(id), None).await?.pop())
     }
 
     async fn update_request(&mut self, id: Uuid, update: &RequestUpdate) -> Result<(), AppError> {
@@ -330,11 +343,13 @@ impl PrivacyTx for PgBookingTx {
         }))
     }
 
-    async fn finish_job(&mut self, job: Uuid) -> Result<(), AppError> {
+    async fn finish_job(&mut self, job: Uuid, worker: &str) -> Result<(), AppError> {
         sqlx::query!(
             "UPDATE outbox_jobs SET status = 'done', locked_at = NULL, locked_by = NULL,
-                    last_error = NULL, updated_at = now() WHERE id = $1",
+                    last_error = NULL, updated_at = now()
+              WHERE id = $1 AND locked_by = $2",
             job,
+            worker,
         )
         .execute(&mut *self.tx)
         .await
@@ -342,16 +357,17 @@ impl PrivacyTx for PgBookingTx {
         Ok(())
     }
 
-    async fn fail_job(&mut self, job: Uuid, error: &str) -> Result<(), AppError> {
+    async fn fail_job(&mut self, job: Uuid, worker: &str, error: &str) -> Result<(), AppError> {
         sqlx::query!(
             "UPDATE outbox_jobs
                 SET status = CASE WHEN attempts >= max_attempts THEN 'dead_letter'
                                   ELSE 'pending' END,
-                    run_at = now() + make_interval(mins => attempts),
+                    run_at = now() + make_interval(mins => LEAST(attempts * attempts, 360)),
                     locked_at = NULL, locked_by = NULL, last_error = $2, updated_at = now()
-              WHERE id = $1",
+              WHERE id = $1 AND locked_by = $3",
             job,
             error,
+            worker,
         )
         .execute(&mut *self.tx)
         .await
@@ -359,14 +375,94 @@ impl PrivacyTx for PgBookingTx {
         Ok(())
     }
 
-    async fn postpone_job(&mut self, job: Uuid, delay_secs: u32) -> Result<(), AppError> {
+    async fn enqueue_deletion(
+        &mut self,
+        tenant: Option<TenantId>,
+        key: &str,
+    ) -> Result<(), AppError> {
+        // Más intentos que un trabajo común: un archivo suprimido no puede quedarse.
+        sqlx::query!(
+            "INSERT INTO outbox_jobs (id, tenant_id, job_type, dedupe_key, payload, status,
+                 run_at, max_attempts) VALUES ($1, $2, $3, $4, $5, 'pending', now(), 100)",
+            Uuid::new_v4(),
+            tenant.map(TenantId::as_uuid),
+            JOB_PRIVACY_DELETE_FILE,
+            format!("{JOB_PRIVACY_DELETE_FILE}:{}", Uuid::new_v4()),
+            json!({ "key": key }),
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(app_error)?;
+        Ok(())
+    }
+
+    async fn claim_deletion(&mut self, worker: &str) -> Result<Option<(Uuid, String)>, AppError> {
+        let row = sqlx::query!(
+            r#"UPDATE outbox_jobs
+                  SET status = 'processing', locked_at = now(), locked_by = $2,
+                      attempts = attempts + 1, updated_at = now()
+                WHERE id = (
+                      SELECT id FROM outbox_jobs
+                       WHERE job_type = $1
+                         AND tenant_id IS NOT DISTINCT FROM
+                             NULLIF(current_setting('app.tenant_id', true), '')::uuid
+                         AND ((status = 'pending' AND run_at <= now())
+                              OR (status = 'processing'
+                                  AND locked_at < now() - interval '5 minutes'))
+                       ORDER BY run_at, id LIMIT 1
+                         FOR UPDATE SKIP LOCKED)
+            RETURNING id, payload ->> 'key' AS "key!""#,
+            JOB_PRIVACY_DELETE_FILE,
+            worker,
+        )
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(app_error)?;
+        Ok(row.map(|r| (r.id, r.key)))
+    }
+
+    async fn stale_guest_contacts(
+        &mut self,
+        ended_before: Timestamp,
+    ) -> Result<Vec<BookingId>, AppError> {
+        let tenant = self.tenant()?;
+        let ids = sqlx::query_scalar!(
+            "SELECT b.id FROM bookings b
+              WHERE b.tenant_id = $1 AND b.customer_id IS NULL AND b.requested_end_at < $2
+                AND (b.guest_name_enc IS NOT NULL OR b.guest_email_bidx IS NOT NULL
+                     OR b.guest_phone_bidx IS NOT NULL OR b.customer_notes_enc IS NOT NULL)
+              ORDER BY b.requested_end_at LIMIT 500",
+            tenant,
+            ended_before.to_sqlx() as _,
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(app_error)?;
+        Ok(ids.into_iter().map(BookingId::from_uuid).collect())
+    }
+
+    async fn purge_technical(&mut self) -> Result<u64, AppError> {
+        let count = sqlx::query_scalar!(r#"SELECT app.purge_technical() AS "count!""#)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(app_error)?;
+        u64::try_from(count).map_err(|_| corrupt("integer"))
+    }
+
+    async fn postpone_job(
+        &mut self,
+        job: Uuid,
+        worker: &str,
+        delay_secs: u32,
+    ) -> Result<(), AppError> {
         sqlx::query!(
             "UPDATE outbox_jobs
                 SET status = 'pending', attempts = 0, locked_at = NULL, locked_by = NULL,
                     run_at = now() + make_interval(secs => $2), updated_at = now()
-              WHERE id = $1",
+              WHERE id = $1 AND locked_by = $3",
             job,
             f64::from(delay_secs),
+            worker,
         )
         .execute(&mut *self.tx)
         .await
@@ -426,7 +522,7 @@ impl PrivacyTx for PgBookingTx {
                 total_price_clp: r.total_price_clp,
                 key: wrapped(
                     r.key_id,
-                    r.scope_type.as_deref(),
+                    Some(r.scope_type.as_str()),
                     r.scope_id,
                     r.kek_version,
                     r.algorithm,
@@ -539,7 +635,7 @@ impl PrivacyTx for PgBookingTx {
                 AccountId::from_uuid(r.account_id),
                 wrapped(
                     r.key_id,
-                    r.scope_type.as_deref(),
+                    Some(r.scope_type.as_str()),
                     r.scope_id,
                     r.kek_version,
                     r.algorithm,
@@ -757,7 +853,7 @@ impl PrivacyTx for PgBookingTx {
             Ok(SealedAccount {
                 key: wrapped(
                     r.key_id,
-                    r.scope_type.as_deref(),
+                    Some(r.scope_type.as_str()),
                     r.scope_id,
                     r.kek_version,
                     r.algorithm,
@@ -827,6 +923,7 @@ impl PrivacyTx for PgBookingTx {
             "DELETE FROM password_credentials WHERE account_id = $1",
             "DELETE FROM passkey_credentials WHERE account_id = $1",
             "DELETE FROM mfa_factors WHERE account_id = $1",
+            "DELETE FROM account_tokens WHERE account_id = $1",
             "UPDATE auth_sessions SET device_label = NULL, ip_prefix = NULL,
                     user_agent_hash = NULL, revoked_at = COALESCE(revoked_at, now())
               WHERE account_id = $1",
@@ -1029,7 +1126,10 @@ impl PrivacyTx for PgBookingTx {
     ) -> Result<Vec<(Uuid, String)>, AppError> {
         let rows = sqlx::query!(
             r#"SELECT id, export_storage_key AS "key!" FROM data_subject_requests
-                WHERE export_storage_key IS NOT NULL AND completed_at < $1
+                WHERE export_storage_key IS NOT NULL
+                  -- Una exportación que nunca terminó también deja su archivo.
+                  AND COALESCE(completed_at, received_at) < $1
+                  AND status <> 'in_progress'
                   AND tenant_id IS NOT DISTINCT FROM
                       NULLIF(current_setting('app.tenant_id', true), '')::uuid"#,
             completed_before.to_sqlx() as _,
@@ -1053,7 +1153,10 @@ impl PrivacyTx for PgBookingTx {
 
     // ── Cartera y cumplimiento ──────────────────────────────────────────────
 
-    async fn crm_customers(&mut self) -> Result<Vec<SealedCustomer>, AppError> {
+    async fn crm_customers(
+        &mut self,
+        page: Option<CustomerPage>,
+    ) -> Result<Vec<SealedCustomer>, AppError> {
         let tenant = self.tenant()?;
         sqlx::query!(
             r#"SELECT tc.customer_id, tc.no_show_count, tc.completed_count, tc.is_blocked,
@@ -1065,8 +1168,14 @@ impl PrivacyTx for PgBookingTx {
                  JOIN customers c ON c.id = tc.customer_id
                  JOIN accounts a ON a.id = c.account_id AND a.status <> 'deleted'
                  JOIN encryption_keys k ON k.id = a.key_id
-                WHERE tc.tenant_id = $1 ORDER BY tc.created_at, tc.customer_id"#,
+                WHERE tc.tenant_id = $1
+                  AND ($2::uuid IS NULL OR (tc.created_at, tc.customer_id) >
+                       (SELECT p.created_at, p.customer_id FROM tenant_customers p
+                         WHERE p.tenant_id = $1 AND p.customer_id = $2))
+                ORDER BY tc.created_at, tc.customer_id LIMIT $3"#,
             tenant,
+            page.and_then(|p| p.after),
+            page.map(|_| 500_i64),
         )
         .fetch_all(&mut *self.tx)
         .await
@@ -1079,7 +1188,7 @@ impl PrivacyTx for PgBookingTx {
                 account: SealedAccount {
                     key: wrapped(
                         r.key_id,
-                        r.scope_type.as_deref(),
+                        Some(r.scope_type.as_str()),
                         r.scope_id,
                         r.kek_version,
                         r.algorithm,

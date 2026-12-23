@@ -16,7 +16,7 @@ use jiff::{Span, Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-const DPA: &str = "borrador-1";
+const DPA: &str = "borrador-2";
 
 async fn app() -> App {
     let runtime = pool("DATABASE_URL", 8).await;
@@ -359,6 +359,16 @@ async fn signup_needs_mfa_and_a_free_valid_slug() {
         "mfa_required",
     );
     let strong = app.enroll(&email, "customer", None).await.token;
+    expect(
+        &app.post("/tenants", Some(&strong), body(&slug)).await,
+        StatusCode::FORBIDDEN,
+        "email_not_verified",
+    );
+    app.execute(
+        "UPDATE accounts SET email_verified_at = now() WHERE id = $1",
+        common::subject(&strong),
+    )
+    .await;
     for bad in ["ab", "Con-Mayusculas", "-guion", "a b c", "doble--guion"] {
         expect(
             &app.post("/tenants", Some(&strong), body(bad)).await,
@@ -541,7 +551,7 @@ async fn a_draft_is_invisible_until_published_and_nothing_private_leaks() {
     }
     assert_eq!(
         app.scalar(
-            "SELECT count(*) FROM tenants WHERE id = $1 AND dpa_version_accepted = 'borrador-1'
+            "SELECT count(*) FROM tenants WHERE id = $1 AND dpa_version_accepted = 'borrador-2'
                 AND dpa_accepted_at IS NOT NULL AND dpa_accepted_by_account_id IS NOT NULL",
             owner.tenant,
         )
@@ -733,7 +743,7 @@ async fn publishing_requires_owner_mfa_and_the_current_dpa() {
     .await;
     missing("dpa_accepted").await;
     app.execute(
-        "UPDATE tenants SET dpa_version_accepted = 'borrador-1' WHERE id = $1",
+        "UPDATE tenants SET dpa_version_accepted = 'borrador-2' WHERE id = $1",
         owner.tenant,
     )
     .await;
@@ -787,7 +797,7 @@ async fn members_are_added_changed_and_the_last_owner_stays() {
         StatusCode::BAD_REQUEST,
         "invalid_input",
     );
-    let colleague = app.register().await;
+    let (colleague, _) = app.account().await;
     let added = add(&owner.token, &colleague, "staff").await;
     assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
     let id: Uuid = added.body["id"].as_str().unwrap().parse().unwrap();
@@ -802,7 +812,7 @@ async fn members_are_added_changed_and_the_last_owner_stays() {
 
     // Un admin solo gestiona `staff`.
     let (admin_member, admin) = app.enrolled_member(owner.tenant, Role::Admin).await;
-    let other = app.register().await;
+    let (other, _) = app.account().await;
     for role in ["admin", "owner"] {
         expect(
             &add(&admin.token, &other, role).await,

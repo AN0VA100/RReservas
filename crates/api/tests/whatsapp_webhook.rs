@@ -620,8 +620,9 @@ async fn web_bookings_are_not_reachable_by_phone() {
         .body(Body::from(
             json!({ "service_id": fx.service, "start_at": start.to_string(),
                     "payment_mode": "deposit",
-                    "consents": { "payment_non_refundable": "borrador-1" },
-                    "guest": { "full_name": "Web", "phone": format!("+{from}") } })
+                    "consents": { "payment_non_refundable": "borrador-2" },
+                    "guest": { "full_name": "Web", "email": "web@example.cl",
+                               "phone": format!("+{from}") } })
             .to_string(),
         ))
         .unwrap();

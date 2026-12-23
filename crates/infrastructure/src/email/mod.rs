@@ -8,7 +8,10 @@ pub mod templates;
 
 use std::{future::Future, sync::Arc};
 
-use application::notifications::{MailError, Mailer, Notice};
+use application::{
+    notifications::{MailError, Mailer, Notice},
+    ports::{AccountMail, AccountMailer},
+};
 use zeroize::Zeroizing;
 
 use self::{dev::DevMailbox, resend::ResendEmail};
@@ -66,6 +69,19 @@ impl<P: EmailProvider> TemplatedMailer<P> {
             provider,
             app_url: app_url.into(),
         }
+    }
+}
+
+impl<P: EmailProvider> AccountMailer for TemplatedMailer<P> {
+    async fn deliver_account(
+        &self,
+        to: &str,
+        kind: AccountMail,
+        token: Option<&str>,
+        idempotency_key: &str,
+    ) -> Result<(), MailError> {
+        let email = templates::account(to, kind, token, &self.app_url);
+        self.provider.send(&email, idempotency_key).await
     }
 }
 

@@ -10,7 +10,7 @@ use application::{
 use domain::{ResourceId, slots::TimeRange};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::error::ApiError;
@@ -154,4 +154,12 @@ impl From<StartedCheckout> for CheckoutResponse {
 #[derive(Serialize, ToSchema)]
 pub struct RefundRequested {
     pub refund_id: Uuid,
+}
+
+/// Listados que entregan de a 500, del más nuevo al más antiguo salvo que se indique.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct Page {
+    /// `id` del último elemento recibido: entrega los siguientes.
+    pub after: Option<Uuid>,
 }

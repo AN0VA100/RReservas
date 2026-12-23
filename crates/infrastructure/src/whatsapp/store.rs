@@ -35,13 +35,12 @@ impl PgWhatsAppStore {
 impl WhatsAppStore for PgWhatsAppStore {
     async fn claim_event(&self, wamid: &str, expires_at: Timestamp) -> StoreResult<bool> {
         let mut tx = self.system().await?;
-        sqlx::query!("DELETE FROM whatsapp_inbound_events WHERE expires_at < now()")
-            .execute(&mut *tx)
-            .await
-            .map_err(app_error)?;
         let done = sqlx::query!(
             "INSERT INTO whatsapp_inbound_events (wamid, received_at, expires_at)
-             VALUES ($1, now(), $2) ON CONFLICT (wamid) DO NOTHING",
+             VALUES ($1, now(), $2)
+             ON CONFLICT (wamid) DO UPDATE SET received_at = now()
+              WHERE whatsapp_inbound_events.processed_at IS NULL
+                AND whatsapp_inbound_events.received_at < now() - interval '2 minutes'",
             wamid,
             expires_at.to_sqlx() as _,
         )
@@ -50,6 +49,18 @@ impl WhatsAppStore for PgWhatsAppStore {
         .map_err(app_error)?;
         tx.commit().await.map_err(app_error)?;
         Ok(done.rows_affected() == 1)
+    }
+
+    async fn finish_event(&self, wamid: &str) -> StoreResult<()> {
+        let mut tx = self.system().await?;
+        sqlx::query!(
+            "UPDATE whatsapp_inbound_events SET processed_at = now() WHERE wamid = $1",
+            wamid
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(app_error)?;
+        tx.commit().await.map_err(app_error)
     }
 
     async fn release_event(&self, wamid: &str) -> StoreResult<()> {
@@ -124,16 +135,15 @@ impl WhatsAppStore for PgWhatsAppStore {
             .await
             .map_err(app_error)?;
             sqlx::query!(
-                "INSERT INTO whatsapp_sessions (id, phone_bidx, phone_e164_enc, key_id, state,
+                "INSERT INTO whatsapp_sessions (id, phone_bidx, key_id, state,
                      draft_payload, last_message_id, expires_at, updated_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, now())
                  ON CONFLICT (phone_bidx) WHERE tenant_id IS NULL DO UPDATE SET
                      state = EXCLUDED.state, draft_payload = EXCLUDED.draft_payload,
                      expires_at = EXCLUDED.expires_at,
                      last_message_id = EXCLUDED.last_message_id, updated_at = now()",
                 session.id,
                 &session.phone_bidx[..],
-                new.phone_enc,
                 new.key.id.as_uuid(),
                 session.state,
                 session.draft,

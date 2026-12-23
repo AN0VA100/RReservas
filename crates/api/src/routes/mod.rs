@@ -10,6 +10,7 @@ pub(crate) mod dto;
 pub(crate) mod manage;
 pub(crate) mod me;
 pub(crate) mod onboarding;
+pub(crate) mod oversight;
 pub(crate) mod privacy;
 pub(crate) mod public;
 pub(crate) mod system;

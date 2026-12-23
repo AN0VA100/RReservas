@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO payment_webhook_events (provider, external_event_id, tenant_id,\n                 payment_id, payload_sha256, processed_at)\n             VALUES ($1, $2, $3, $4, $5, now())\n             ON CONFLICT (tenant_id, provider, external_event_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "feff4354e67787bbb37b0fc07c93974772feb8fd9bdce03e69a92ac3857a89ea"
+}

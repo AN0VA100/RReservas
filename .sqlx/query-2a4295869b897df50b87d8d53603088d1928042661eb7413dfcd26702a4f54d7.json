@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO outbox_jobs (id, tenant_id, job_type, dedupe_key, payload, status,\n                 run_at, max_attempts) VALUES ($1, $2, $3, $4, $5, 'pending', now(), 100)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2a4295869b897df50b87d8d53603088d1928042661eb7413dfcd26702a4f54d7"
+}

@@ -296,7 +296,7 @@ impl Shop {
             "service_id": self.service,
             "start_at": start.to_string(),
             "payment_mode": "deposit",
-            "consents": { "payment_non_refundable": "borrador-1" },
+            "consents": { "payment_non_refundable": "borrador-2" },
             "guest": { "full_name": "Ana Secreta", "email": "ana@example.cl" },
         });
         let request = Request::builder()
@@ -642,6 +642,8 @@ async fn each_sensitive_group_is_rate_limited_per_client() {
                 reschedule: burst(3),
                 manage: burst(3),
                 whatsapp: None,
+                account: None,
+                signup: None,
             },
             openapi_enabled: false,
         },

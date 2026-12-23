@@ -71,11 +71,12 @@ impl CalendarProvider for Calendar {
         calendar: &str,
         sync_token: Option<&str>,
         since: Timestamp,
+        until: Timestamp,
         page: Option<&str>,
     ) -> Result<Listing, InfraError> {
         delegate!(
             self,
-            p => p.list_events(account, calendar, sync_token, since, page).await,
+            p => p.list_events(account, calendar, sync_token, since, until, page).await,
             Err(disabled())
         )
     }

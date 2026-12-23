@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outbox_jobs\n                  SET status = 'processing', locked_at = now(), locked_by = $2,\n                      attempts = attempts + 1, updated_at = now()\n                WHERE id = (\n                      SELECT id FROM outbox_jobs\n                       WHERE job_type = $1\n                         AND tenant_id IS NOT DISTINCT FROM\n                             NULLIF(current_setting('app.tenant_id', true), '')::uuid\n                         AND ((status = 'pending' AND run_at <= now())\n                              OR (status = 'processing'\n                                  AND locked_at < now() - interval '5 minutes'))\n                       ORDER BY run_at, id LIMIT 1\n                         FOR UPDATE SKIP LOCKED)\n            RETURNING id, payload ->> 'key' AS \"key!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "outbox_jobs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "key!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "4d8f9da5b1160e1f4f9aa51c18360d30f70855ad30532d42ab88ec07f7d35e07"
+}

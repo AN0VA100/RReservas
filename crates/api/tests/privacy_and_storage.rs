@@ -169,11 +169,11 @@ impl World {
             "service_id": shop.service,
             "start_at": at(hour).to_string(),
             "payment_mode": "deposit",
-            "consents": { "payment_non_refundable": "borrador-1" },
+            "consents": { "payment_non_refundable": "borrador-2" },
         });
         if notes {
             body["sensitive_notes"] = json!("alergia al látex");
-            body["consents"]["sensitive_data_processing"] = json!("borrador-1");
+            body["consents"]["sensitive_data_processing"] = json!("borrador-2");
         }
         if customer.is_none() {
             body["guest"] = json!({ "full_name": "Ana Invitada",
@@ -304,7 +304,7 @@ impl World {
                 "presign",
                 who,
                 json!({ "content_type": content_type, "size_bytes": bytes.len(),
-                        "sensitive_data_processing": "borrador-1" }),
+                        "sensitive_data_processing": "borrador-2" }),
             )
             .await;
         assert_eq!(ticket.status, StatusCode::CREATED, "{}", ticket.body);
@@ -458,7 +458,7 @@ async fn attachments_need_consent_and_are_sanitized() {
             "presign",
             guest,
             json!({ "content_type": "image/jpeg", "size_bytes": 5 * 1024 * 1024 + 1,
-                    "sensitive_data_processing": "borrador-1" }),
+                    "sensitive_data_processing": "borrador-2" }),
         )
         .await;
     assert_eq!(too_big.status, StatusCode::BAD_REQUEST);
@@ -565,7 +565,7 @@ async fn downloads_follow_abac_and_are_audited() {
                 "presign",
                 Who::Guest(token),
                 json!({ "content_type": "image/png", "size_bytes": 10,
-                        "sensitive_data_processing": "borrador-1" }),
+                        "sensitive_data_processing": "borrador-2" }),
             )
             .await;
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{}", reply.body);
@@ -1086,4 +1086,293 @@ async fn platform_records_incidents_and_processors() {
         StatusCode::FORBIDDEN
     );
     w.assert_chain(None).await;
+}
+
+// ── Revocación, retención del contacto y archivos ───────────────────────────
+
+#[tokio::test]
+async fn revoking_consent_stops_reading_at_once() {
+    let w = world().await;
+    let shop = w.shop().await;
+    let (_, _, token) = w.customer().await;
+    let booked = w.book(&shop, 10, Some(&token), true).await;
+    let (file, _) = w
+        .upload(
+            &shop,
+            booked.id,
+            Who::Customer(&token),
+            "image/png",
+            encoded(ImageFormat::Png, 8, 8),
+        )
+        .await;
+    let owner = w
+        .app
+        .enroll(&shop.owner.email, "staff", Some(shop.tenant))
+        .await
+        .token;
+    let staff = w
+        .app
+        .enroll(&shop.staff.email, "staff", Some(shop.tenant))
+        .await
+        .token;
+    let base = format!("/admin/tenants/{}/bookings/{}", shop.tenant, booked.id);
+    let paths = [
+        format!("{base}/sensitive-notes"),
+        format!("{base}/attachments"),
+        format!("{base}/attachments/{file}"),
+    ];
+    // El profesional asignado también puede comprobar el consentimiento bajo RLS.
+    for reader in [&owner, &staff] {
+        for path in &paths {
+            let reply = w.app.get(path, reader).await;
+            assert_eq!(reply.status, StatusCode::OK, "{path}: {}", reply.body);
+        }
+    }
+    let revoke = "/me/privacy/consents/sensitive_data_processing/revoke";
+    w.app.post(revoke, Some(&token), json!({})).await;
+    for reader in [&owner, &staff] {
+        for path in &paths {
+            let reply = w.app.get(path, reader).await;
+            assert_eq!(
+                (reply.status, reply.error()),
+                (StatusCode::FORBIDDEN, "consent_revoked"),
+                "{path}"
+            );
+        }
+    }
+    // Se borra con la retención normal, no al revocar.
+    assert!(w.stored(file).await.is_some());
+}
+
+#[tokio::test]
+async fn guest_contacts_last_twelve_months_and_money_stays() {
+    let w = world().await;
+    let shop = w.shop().await;
+    let old = w.book(&shop, 10, None, false).await;
+    let recent = w.book(&shop, 11, None, false).await;
+    let owed = w.book(&shop, 12, None, false).await;
+    w.pay(&shop, &old).await;
+    let age = |status: &str, days: i32| {
+        format!(
+            "UPDATE bookings SET status = '{status}',
+                    requested_start_at = now() - interval '{days} days 1 hour',
+                    requested_end_at = now() - interval '{days} days' WHERE id = $1"
+        )
+    };
+    w.app.execute(&age("completed", 366), old.id).await;
+    w.app.execute(&age("completed", 364), recent.id).await;
+    // Cancelada por el local y sin resolver: todavía hay a quién responderle.
+    w.app.execute(&age("confirmed", 400), owed.id).await;
+    let pass = w.app.state.privacy.run_retention().await.unwrap();
+    assert_eq!(pass.failed, 0);
+    let contact = "SELECT count(*) FROM bookings WHERE id = $1
+                     AND (guest_email_enc IS NOT NULL OR guest_email_bidx IS NOT NULL)";
+    assert_eq!(w.app.scalar(contact, old.id).await, 0);
+    assert_eq!(w.app.scalar(contact, recent.id).await, 1);
+    assert_eq!(w.app.scalar(contact, owed.id).await, 1);
+    let shredded = "SELECT count(*) FROM bookings b JOIN encryption_keys k
+                        ON k.id = b.subject_key_id
+                     WHERE b.id = $1 AND k.wrapped_dek IS NULL";
+    assert_eq!(w.app.scalar(shredded, old.id).await, 1);
+    let paid = "SELECT count(*) FROM payments WHERE booking_id = $1 AND amount_clp = 6000";
+    assert_eq!(w.app.scalar(paid, old.id).await, 1);
+    let evidence = "SELECT count(*) FROM booking_consents WHERE booking_id = $1";
+    assert!(w.app.scalar(evidence, old.id).await >= 1);
+    w.assert_chain(Some(shop.tenant)).await;
+}
+
+#[tokio::test]
+async fn file_deletions_survive_a_storage_failure_and_a_crash() {
+    let w = world().await;
+    let shop = w.shop().await;
+    let booked = w.book(&shop, 10, None, true).await;
+    let (file, _) = w
+        .upload(
+            &shop,
+            booked.id,
+            Who::Guest(&booked.token),
+            "image/png",
+            encoded(ImageFormat::Png, 8, 8),
+        )
+        .await;
+    let key = w
+        .text(
+            "SELECT storage_key FROM booking_attachments WHERE id = $1",
+            file,
+        )
+        .await;
+    // Quedó encolado por un proceso que cayó justo después de confirmar.
+    sqlx::query(
+        "INSERT INTO outbox_jobs (id, tenant_id, job_type, dedupe_key, payload, status, run_at,
+             locked_at, locked_by, attempts)
+         VALUES (gen_random_uuid(), $1, 'privacy.delete_file', gen_random_uuid()::text,
+             jsonb_build_object('key', $2::text), 'processing', now(),
+             now() - interval '6 minutes', 'caido', 1)",
+    )
+    .bind(shop.tenant)
+    .bind(&key)
+    .execute(&w.app.admin)
+    .await
+    .unwrap();
+    w.app.state.privacy.run_jobs().await.unwrap();
+    assert!(w.stored(file).await.is_none());
+    let pending = "SELECT count(*) FROM outbox_jobs WHERE tenant_id = $1
+                     AND job_type = 'privacy.delete_file' AND status <> 'done'";
+    assert_eq!(w.app.scalar(pending, shop.tenant).await, 0);
+}
+
+// ── Plataforma ──────────────────────────────────────────────────────────────
+
+impl World {
+    async fn platform_admin(&self) -> (Uuid, String) {
+        let (email, account) = self.app.account().await;
+        self.app
+            .execute(
+                "INSERT INTO platform_admins (account_id, status) VALUES ($1, 'active')",
+                account,
+            )
+            .await;
+        let token = self.app.enroll(&email, "platform_admin", None).await.token;
+        (account, token)
+    }
+}
+
+#[tokio::test]
+async fn break_glass_opens_only_what_it_names_and_everything_is_audited() {
+    let w = world().await;
+    let (shop, other) = (w.shop().await, w.shop().await);
+    let booked = w.book(&shop, 10, None, true).await;
+    let (admin, token) = w.platform_admin().await;
+    let base = format!("/platform/tenants/{}", shop.tenant);
+    let (from, to) = (at(0), at(23));
+    let list = format!("{base}/bookings?from={from}&to={to}");
+    let detail = format!("{base}/bookings/{}", booked.id);
+    let notes = format!("{detail}/sensitive-notes");
+    let trail = format!("{base}/audit-events");
+    for path in [&list, &detail, &notes, &trail] {
+        assert_eq!(
+            w.app.get(path, &token).await.status,
+            StatusCode::FORBIDDEN,
+            "{path}"
+        );
+    }
+    let owner = w
+        .app
+        .enroll(&shop.owner.email, "staff", Some(shop.tenant))
+        .await
+        .token;
+    let granted = w
+        .app
+        .post(
+            &format!("/admin/tenants/{}/break-glass", shop.tenant),
+            Some(&owner),
+            json!({ "platform_admin_account_id": admin, "ticket_ref": "T-1",
+                    "reason": "soporte", "duration_minutes": 30,
+                    "scopes": ["booking:read", "audit:read"] }),
+        )
+        .await;
+    assert_eq!(granted.status, StatusCode::CREATED, "{}", granted.body);
+    let listed = w.app.get(&list, &token).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    assert_eq!(listed.body.as_array().unwrap().len(), 1);
+    assert_eq!(w.app.get(&detail, &token).await.status, StatusCode::OK);
+    // Sin orden legal no hay notas, y otro local sigue cerrado.
+    assert_eq!(
+        w.app.get(&notes, &token).await.status,
+        StatusCode::FORBIDDEN
+    );
+    let foreign = format!(
+        "/platform/tenants/{}/bookings?from={from}&to={to}",
+        other.tenant
+    );
+    assert_eq!(
+        w.app.get(&foreign, &token).await.status,
+        StatusCode::FORBIDDEN
+    );
+    let crossed = format!("/platform/tenants/{}/bookings/{}", other.tenant, booked.id);
+    assert_eq!(
+        w.app.get(&crossed, &token).await.status,
+        StatusCode::FORBIDDEN
+    );
+
+    // Con orden legal sí, y queda registrado con la concesión.
+    let legal = w
+        .app
+        .post(
+            "/platform/break-glass",
+            Some(&token),
+            json!({ "tenant_id": shop.tenant, "ticket_ref": "T-2", "reason": "orden",
+                    "legal_order_ref": "ROL-1", "duration_minutes": 30,
+                    "scopes": ["booking:sensitive_read"] }),
+        )
+        .await;
+    assert_eq!(legal.status, StatusCode::CREATED, "{}", legal.body);
+    let read = w.app.get(&notes, &token).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    let audited = "SELECT count(*) FROM audit_events WHERE tenant_id = $1
+                     AND action = 'booking.sensitive_read' AND actor_type = 'platform_admin'
+                     AND break_glass_grant_id IS NOT NULL";
+    assert_eq!(w.app.scalar(audited, shop.tenant).await, 1);
+
+    // El dueño ve en su propia auditoría lo que hizo la plataforma; el profesional no.
+    let own = format!("/admin/tenants/{}/audit-events", shop.tenant);
+    let events = w.app.get(&own, &owner).await;
+    assert_eq!(events.status, StatusCode::OK, "{}", events.body);
+    let events = events.body.as_array().unwrap().clone();
+    assert!(events.iter().any(|e| e["action"] == "break_glass.used"));
+    let last = events.last().unwrap()["seq"].as_i64().unwrap();
+    let page = w.app.get(&format!("{own}?before={last}"), &owner).await;
+    assert!(
+        page.body
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["seq"].as_i64().unwrap() < last)
+    );
+    let staff = w
+        .app
+        .enroll(&shop.staff.email, "staff", Some(shop.tenant))
+        .await
+        .token;
+    assert_eq!(w.app.get(&own, &staff).await.status, StatusCode::FORBIDDEN);
+    w.assert_chain(Some(shop.tenant)).await;
+}
+
+#[tokio::test]
+async fn a_suspended_tenant_disappears_and_takes_no_bookings() {
+    let w = world().await;
+    let shop = w.shop().await;
+    let kept = w.book(&shop, 10, None, false).await;
+    let (_, token) = w.platform_admin().await;
+    let path = format!("/platform/tenants/{}/suspend", shop.tenant);
+    let owner = w
+        .app
+        .enroll(&shop.owner.email, "staff", Some(shop.tenant))
+        .await
+        .token;
+    assert_eq!(
+        w.app.post(&path, Some(&owner), json!({})).await.status,
+        StatusCode::FORBIDDEN
+    );
+    for _ in 0..2 {
+        let done = w.app.post(&path, Some(&token), json!({})).await;
+        assert_eq!(done.status, StatusCode::NO_CONTENT, "{}", done.body);
+    }
+    assert_eq!(w.audits(shop.tenant, "tenant.suspend").await, 1);
+    let missing = format!("/platform/tenants/{}/suspend", Uuid::new_v4());
+    assert_eq!(
+        w.app.post(&missing, Some(&token), json!({})).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let request = Request::builder()
+        .uri(format!("/api/v1/directory/tenants/{}", shop.slug))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(w.app.send(request).await.status, StatusCode::NOT_FOUND);
+    // La cita que ya existía sigue accesible para su cliente.
+    let request = Request::builder()
+        .uri(format!("/api/v1/manage/{}", kept.token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(w.app.send(request).await.status, StatusCode::OK);
 }

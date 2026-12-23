@@ -6,10 +6,7 @@ use application::{
     attachments::{AttachmentRecord, AttachmentTx, NewAttachment, ReadyImage},
     booking_ports::NewPrivacyConsent,
 };
-use domain::{
-    AccountId, BookingId,
-    types::{AttachmentStatus, PrivacyPurpose},
-};
+use domain::{AccountId, BookingId, types::AttachmentStatus};
 use uuid::Uuid;
 
 use crate::{
@@ -61,25 +58,6 @@ impl AttachmentTx for PgBookingTx {
         .await
         .map_err(app_error)?;
         limit.map_or(Ok(0), unsigned)
-    }
-
-    async fn has_booking_consent(
-        &mut self,
-        booking: BookingId,
-        purpose: PrivacyPurpose,
-    ) -> Result<bool, AppError> {
-        sqlx::query_scalar!(
-            r#"SELECT EXISTS (
-                   SELECT 1 FROM privacy_consents c
-                    WHERE c.booking_id = $1 AND c.purpose = $2 AND c.granted
-                      AND NOT EXISTS (SELECT 1 FROM privacy_consents r
-                                       WHERE r.supersedes_id = c.id)) AS "granted!""#,
-            booking.as_uuid(),
-            purpose.as_str(),
-        )
-        .fetch_one(&mut *self.tx)
-        .await
-        .map_err(app_error)
     }
 
     async fn record_booking_consent(

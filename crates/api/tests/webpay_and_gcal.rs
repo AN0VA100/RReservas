@@ -88,13 +88,14 @@ async fn fake_webpay() -> (SocketAddr, Webpay) {
         .route(
             BASE,
             post(
-                |State(bank): State<Webpay>, headers: HeaderMap, Json(body): Json<Value>| async move {
+                |State(bank): State<Webpay>, headers: HeaderMap, Json(mut body): Json<Value>| async move {
                     if !merchant(&headers) {
                         return StatusCode::UNAUTHORIZED.into_response();
                     }
                     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
                     let mut bank = bank.lock().unwrap();
                     bank.created.push(body.clone());
+                    body["status"] = json!("INITIALIZED");
                     bank.transactions.insert(token.clone(), (body, false));
                     Json(json!({ "token": token, "url": "https://webpay.test/pagar" }))
                         .into_response()
@@ -439,10 +440,10 @@ impl Shop {
             .to_zoned_datetime(tz)
             .unwrap()
             .timestamp();
-        let mut consents = json!({ "payment_non_refundable": "borrador-1",
-                                   "sensitive_data_processing": "borrador-1" });
+        let mut consents = json!({ "payment_non_refundable": "borrador-2",
+                                   "sensitive_data_processing": "borrador-2" });
         if reminders {
-            consents["operational_reminders"] = json!("borrador-1");
+            consents["operational_reminders"] = json!("borrador-2");
         }
         let body = json!({
             "service_id": self.service,
@@ -705,7 +706,8 @@ async fn failures_back_off_and_end_in_dead_letter_without_duplicating_mail() {
     shop.book(10, 10, false).await;
     // Primera pasada: el hecho se reparte; todavía no sale correo.
     shop.dispatcher.run_tenant(tenant).await.unwrap();
-    let job = "SELECT count(*) FROM outbox_jobs WHERE tenant_id = $1 AND job_type = 'notify.email'";
+    let job = "SELECT count(*) FROM outbox_jobs WHERE tenant_id = $1 AND job_type = 'notify.email'
+                 AND payload ->> 'template' = 'magic_link'";
     assert_eq!(shop.app.scalar(job, shop.tenant).await, 1);
 
     // Repetir el hecho no encola otro correo (`dedupe_key`).
@@ -1106,4 +1108,252 @@ async fn gone_resets_the_sync_token_and_rebuilds_the_blocks() {
             .await
             .unwrap();
     assert_eq!(token, format!("s{}", shop.google.lock().unwrap().syncs));
+}
+
+// ── Cobros que no llegan por el camino feliz ────────────────────────────────
+
+impl Shop {
+    /// El banco cobró, pero el proceso cayó antes de registrarlo.
+    async fn captured_but_lost(&self, token: &str) {
+        {
+            let mut bank = self.bank.lock().unwrap();
+            let (found, committed) = bank.transactions.get_mut(token).unwrap();
+            *committed = true;
+            found["status"] = json!("AUTHORIZED");
+            found["response_code"] = json!(0);
+        }
+        let done = sqlx::query(
+            "UPDATE payment_attempts SET status = 'committing' WHERE provider_token = $1",
+        )
+        .bind(token)
+        .execute(&self.app.admin)
+        .await
+        .unwrap();
+        assert_eq!(done.rows_affected(), 1);
+    }
+
+    async fn attempt(&self, token: &str) -> String {
+        sqlx::query_scalar("SELECT status FROM payment_attempts WHERE provider_token = $1")
+            .bind(token)
+            .fetch_one(&self.app.admin)
+            .await
+            .unwrap()
+    }
+
+    async fn reconcile_now(&self) {
+        self.app
+            .execute(
+                "UPDATE outbox_jobs SET run_at = now()
+                  WHERE tenant_id = $1 AND job_type = 'payment.reconcile' AND status = 'pending'",
+                self.tenant,
+            )
+            .await;
+        self.drain().await;
+    }
+}
+
+#[tokio::test]
+async fn a_second_tab_never_charges_a_paid_booking() {
+    let shop = shop().await;
+    let booking = shop.book(10, 10, false).await;
+    let first = shop.checkout(&booking).await;
+    let second = shop.checkout(&booking).await;
+    for (token, result) in [(&first, "applied"), (&second, "ignored")] {
+        let reply = shop
+            .returns(shop.tenant, Method::POST, &format!("token_ws={token}"))
+            .await;
+        assert_eq!(reply.body["result"], result, "{}", reply.body);
+    }
+    assert_eq!(shop.bank.lock().unwrap().commits, 1);
+    assert_eq!(shop.attempt(&second).await, "superseded");
+    assert_eq!(shop.state(booking.id).await, "confirmed/paid");
+}
+
+#[tokio::test]
+async fn a_charge_lost_by_a_crash_is_recovered_without_asking_the_customer() {
+    let shop = shop().await;
+    let booking = shop.book(10, 10, false).await;
+    let token = shop.checkout(&booking).await;
+    // Abierto y sin pagar: conciliar no cobra ni cierra nada.
+    shop.reconcile_now().await;
+    assert_eq!(shop.state(booking.id).await, "pending_payment/initiated");
+    assert_eq!(shop.attempt(&token).await, "open");
+
+    shop.captured_but_lost(&token).await;
+    shop.reconcile_now().await;
+    assert_eq!(shop.state(booking.id).await, "confirmed/paid");
+    assert_eq!(shop.attempt(&token).await, "settled");
+    assert_eq!(shop.bank.lock().unwrap().commits, 0);
+}
+
+#[tokio::test]
+async fn a_duplicate_charge_is_returned_once_and_keeps_the_booking() {
+    let shop = shop().await;
+    let booking = shop.book(10, 10, false).await;
+    let extra = shop.checkout(&booking).await;
+    shop.pay(&booking).await;
+    shop.captured_but_lost(&extra).await;
+    shop.reconcile_now().await;
+    shop.reconcile_now().await;
+    assert_eq!(shop.attempt(&extra).await, "refunded");
+    assert_eq!(shop.bank.lock().unwrap().refunds, 1);
+    // El pago bueno no se toca, y no nace un reembolso del local.
+    assert_eq!(shop.state(booking.id).await, "confirmed/paid");
+    let refunds = "SELECT count(*) FROM refund_records WHERE booking_id = $1";
+    assert_eq!(shop.app.scalar(refunds, booking.id).await, 0);
+}
+
+#[tokio::test]
+async fn a_booking_whose_time_passed_cannot_be_paid_nor_confirmed() {
+    let shop = shop().await;
+    let booking = shop.book(10, 10, false).await;
+    let token = shop.checkout(&booking).await;
+    shop.app
+        .execute(
+            "UPDATE bookings SET requested_start_at = now() - interval '1 hour',
+                    requested_end_at = now() WHERE id = $1",
+            booking.id,
+        )
+        .await;
+    let reply = shop
+        .app
+        .post(
+            &format!("/manage/{}/payment", booking.token),
+            None,
+            json!({}),
+        )
+        .await;
+    assert!(reply.status.is_client_error(), "{}", reply.body);
+    // El dinero que igual llega no revive una hora pasada: queda por devolver.
+    shop.returns(shop.tenant, Method::POST, &format!("token_ws={token}"))
+        .await;
+    assert_eq!(shop.state(booking.id).await, "expired_refund_required/paid");
+    let owed = "SELECT count(*) FROM refund_records WHERE booking_id = $1 AND status = 'required'";
+    assert_eq!(shop.app.scalar(owed, booking.id).await, 1);
+}
+
+// ── Correos de cuenta ───────────────────────────────────────────────────────
+
+impl Shop {
+    /// El secreto del último enlace enviado a esa dirección.
+    async fn link(&self, address: &str, path: &str) -> String {
+        for _ in 0..20 {
+            self.app.state.deliver_account_mail().await.unwrap();
+            let found = self
+                .mails_to(address)
+                .iter()
+                .rev()
+                .find_map(|m| Some(m.text.split_once(&format!("{path}#"))?.1.to_owned()));
+            if let Some(text) = found {
+                return text.split_whitespace().next().unwrap().to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("no llegó {path}");
+    }
+}
+
+#[tokio::test]
+async fn email_links_verify_and_reset_once_and_close_every_session() {
+    let shop = shop().await;
+    let app = &shop.app;
+    let email = app.register().await;
+    let token = shop.link(&email, "/verify-email").await;
+    // En la base solo está el hash.
+    let plain: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM outbox_jobs WHERE payload::text LIKE $1")
+            .bind(format!("%{token}%"))
+            .fetch_one(&app.admin)
+            .await
+            .unwrap();
+    assert_eq!(plain, 0);
+    let verify = json!({ "token": token });
+    let done = app.post("/auth/email/verify", None, verify.clone()).await;
+    assert_eq!(done.status, StatusCode::NO_CONTENT, "{}", done.body);
+    let again = app.post("/auth/email/verify", None, verify).await;
+    assert!(again.status.is_client_error());
+
+    let session = app.login(&email, "customer", None).await;
+    let access = app.get("/me/bookings", &session.token()).await;
+    assert_eq!(access.status, StatusCode::OK, "{}", access.body);
+    // Misma respuesta exista o no la cuenta.
+    for address in [email.as_str(), "nadie@example.cl"] {
+        let reply = app
+            .post("/auth/password/forgot", None, json!({ "email": address }))
+            .await;
+        assert_eq!(reply.status, StatusCode::ACCEPTED, "{}", reply.body);
+    }
+    let token = shop.link(&email, "/reset-password").await;
+    let reset = json!({ "token": token, "password": "otra-frase-bien-larga" });
+    let done = app.post("/auth/password/reset", None, reset.clone()).await;
+    assert_eq!(done.status, StatusCode::NO_CONTENT, "{}", done.body);
+    assert!(
+        app.post("/auth/password/reset", None, reset)
+            .await
+            .status
+            .is_client_error()
+    );
+    // Sin esperar a que venza la caché de versiones.
+    let access = app.get("/me/bookings", &session.token()).await;
+    assert_eq!(access.status, StatusCode::UNAUTHORIZED, "{}", access.body);
+    let old = app.refresh(session.cookie.as_deref().unwrap()).await;
+    assert_eq!(old.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        app.login(&email, "customer", None).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    let login = json!({ "email": email, "password": "otra-frase-bien-larga",
+                        "audience": "customer" });
+    let reply = app.post("/auth/login", None, login).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+}
+
+#[tokio::test]
+async fn registering_a_taken_email_warns_its_owner_only() {
+    let shop = shop().await;
+    let email = shop.app.register().await;
+    let reply = shop
+        .app
+        .post(
+            "/auth/register",
+            None,
+            json!({ "email": email, "password": PASSWORD, "full_name": "Otra" }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::ACCEPTED);
+    for _ in 0..20 {
+        shop.app.state.deliver_account_mail().await.unwrap();
+        if shop
+            .mails_to(&email)
+            .iter()
+            .any(|m| m.subject == "Ya tienes una cuenta")
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("no se avisó");
+}
+
+#[tokio::test]
+async fn repeated_wrong_passwords_must_wait_even_across_restarts() {
+    let shop = shop().await;
+    let (email, _) = shop.app.account().await;
+    let wrong = json!({ "email": email, "password": "equivocada-del-todo",
+                        "audience": "customer" });
+    let mut last = StatusCode::OK;
+    for _ in 0..8 {
+        last = shop
+            .app
+            .post("/auth/login", None, wrong.clone())
+            .await
+            .status;
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+    let blocked: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM login_throttles WHERE blocked_until > now()")
+            .fetch_one(&shop.app.admin)
+            .await
+            .unwrap();
+    assert!(blocked >= 1);
 }

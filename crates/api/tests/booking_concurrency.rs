@@ -338,7 +338,7 @@ fn booking_body(service: Uuid, start: Timestamp) -> Value {
         "start_at": start.to_string(),
         "payment_mode": "deposit",
         "guest": { "full_name": "Ana Secreta", "email": "ana@example.cl" },
-        "consents": { "payment_non_refundable": "borrador-1" },
+        "consents": { "payment_non_refundable": "borrador-2" },
     })
 }
 
@@ -538,7 +538,7 @@ async fn availability_subtracts_bookings_blackouts_and_external_events() {
     let free = || app.call(Method::GET, &path, None, None, None);
     let all = free().await;
     assert_eq!(starts(&all).len(), 9);
-    assert_eq!(all.body["documents"][0]["version"], "borrador-1");
+    assert_eq!(all.body["documents"][0]["version"], "borrador-2");
 
     app.booked(&shop, service, at(10, 0)).await;
     sqlx::query(
@@ -973,7 +973,7 @@ async fn blocked_customers_cannot_book_even_as_guests() {
         .await;
     assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
     // El teléfono de la cuenta, con el mismo índice ciego que calcula la API.
-    let phone = json!({ "full_name": "X", "phone": "+56912345678" });
+    let phone = json!({ "full_name": "X", "email": "otro@example.cl", "phone": "+56912345678" });
     let reply = app
         .book_with(&shop, "solo-telefono", None, guest(phone.clone(), 10))
         .await;
@@ -1050,8 +1050,8 @@ async fn every_required_consent_is_enforced_and_recorded() {
         body["consents"] = consents;
         body
     };
-    let all = json!({ "payment_non_refundable": "borrador-1", "age_18_plus": "borrador-1",
-                      "sensitive_data_processing": "borrador-1" });
+    let all = json!({ "payment_non_refundable": "borrador-2", "age_18_plus": "borrador-2",
+                      "sensitive_data_processing": "borrador-2" });
     for missing in [
         "payment_non_refundable",
         "age_18_plus",
@@ -1121,7 +1121,7 @@ async fn sensitive_reads_are_audited_and_isolated() {
         .await;
     let mut body = booking_body(service, at(10, 0));
     body["sensitive_notes"] = "alergia al látex".into();
-    body["consents"]["sensitive_data_processing"] = "borrador-1".into();
+    body["consents"]["sensitive_data_processing"] = "borrador-2".into();
     let reply = app.book_with(&shop, "nota-0001", None, body).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
     let id: Uuid = reply.body["id"].as_str().unwrap().parse().unwrap();
@@ -1323,4 +1323,92 @@ fn weekday() -> i8 {
         .date()
         .weekday()
         .to_sunday_zero_offset()
+}
+
+// ── Plazos y agenda ─────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn an_unanswered_request_expires_when_its_time_comes() {
+    let app = app().await;
+    let shop = app.shop().await;
+    let service = app
+        .service(
+            &shop,
+            Service {
+                requires_approval: true,
+                resource: Some(shop.pro_approver),
+                ..Service::default()
+            },
+        )
+        .await;
+    let waiting = app.booked(&shop, service, at(10, 0)).await;
+    let future = app.booked(&shop, service, at(11, 0)).await;
+    app.execute(
+        "UPDATE bookings SET requested_start_at = now() - interval '1 minute' WHERE id = $1",
+        waiting,
+    )
+    .await;
+    app.state.hold_expiry.run_once().await.unwrap();
+    assert_eq!(app.status(waiting).await, "expired");
+    assert_eq!(app.status(future).await, "pending_approval");
+    let audited = "audit_events WHERE resource_id = $1 AND action = 'booking.expire'";
+    assert_eq!(app.count(audited, waiting).await, 1);
+    let live = "booking_allocations WHERE booking_id = $1 AND released_at IS NULL";
+    assert_eq!(app.count(live, waiting).await, 0);
+}
+
+#[tokio::test]
+async fn only_a_payment_confirms_even_inside_the_database() {
+    let app = app().await;
+    let shop = app.shop().await;
+    let service = app.service(&shop, Service::default()).await;
+    let booking = app.booked(&shop, service, at(10, 0)).await;
+    let mut tx = app.runtime.begin().await.unwrap();
+    for (name, value) in [
+        ("app.scope", "tenant".to_owned()),
+        ("app.tenant_id", shop.tenant.to_string()),
+        ("app.account_id", shop.owner.account.to_string()),
+        ("app.member_id", shop.owner.id.to_string()),
+        ("app.member_role", "owner".to_owned()),
+    ] {
+        sqlx::query("SELECT set_config($1, $2, true)")
+            .bind(name)
+            .bind(value)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    let forced = sqlx::query("UPDATE bookings SET status = 'confirmed' WHERE id = $1")
+        .bind(booking)
+        .execute(&mut *tx)
+        .await;
+    assert!(forced.is_err(), "{forced:?}");
+}
+
+#[tokio::test]
+async fn listings_continue_after_the_last_item() {
+    let app = app().await;
+    let shop = app.shop().await;
+    let service = app.service(&shop, Service::default()).await;
+    let first = app.booked(&shop, service, at(10, 0)).await;
+    let second = app.booked(&shop, service, at(12, 0)).await;
+    let owner = app.owner_token(&shop).await;
+    let base = format!(
+        "/admin/tenants/{}/bookings?from={}&to={}",
+        shop.tenant,
+        at(0, 0),
+        at(23, 0)
+    );
+    let ids = |reply: &Reply| -> Vec<Uuid> {
+        reply
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["id"].as_str().unwrap().parse().unwrap())
+            .collect()
+    };
+    assert_eq!(ids(&app.get(&base, &owner).await), [first, second]);
+    let rest = app.get(&format!("{base}&after={first}"), &owner).await;
+    assert_eq!(ids(&rest), [second]);
 }

@@ -76,6 +76,7 @@ fn booking_transition_table_is_exactly_this() {
         (S::PendingApproval, E::Approve, S::PendingPayment),
         (S::PendingApproval, E::Reject, S::Rejected),
         (S::PendingApproval, E::ClientCancel, S::CancelledByClient),
+        (S::PendingApproval, E::HoldExpired, S::Expired),
         (S::PendingPayment, E::PaymentConfirmed, S::Confirmed),
         (S::PendingPayment, E::HoldExpired, S::Expired),
         (S::PendingPayment, E::ClientCancel, S::CancelledByClient),

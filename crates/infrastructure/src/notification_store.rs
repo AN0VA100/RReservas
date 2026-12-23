@@ -72,7 +72,7 @@ impl NotificationStore for PgNotificationStore {
         };
         let subject = WrappedKey {
             id: EncryptionKeyId::from_uuid(r.subject_key_id),
-            scope: scope_of_key(r.subject_scope.as_deref())?,
+            scope: scope_of_key(Some(r.subject_scope.as_str()))?,
             scope_id: r.subject_scope_id,
             kek_version: r.subject_kek,
             algorithm: r.subject_algorithm,
@@ -203,7 +203,7 @@ impl NotificationStore for PgNotificationStore {
             Ok(SealedField {
                 key: WrappedKey {
                     id: EncryptionKeyId::from_uuid(r.key_id),
-                    scope: scope_of_key(r.scope_type.as_deref())?,
+                    scope: scope_of_key(Some(r.scope_type.as_str()))?,
                     scope_id: r.scope_id,
                     kek_version: r.kek_version,
                     algorithm: r.algorithm,

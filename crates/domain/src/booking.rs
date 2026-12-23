@@ -63,8 +63,9 @@ impl BookingStatus {
                 E::Approve => Some(Self::PendingPayment),
                 E::Reject => Some(Self::Rejected),
                 E::ClientCancel => Some(Self::CancelledByClient),
+                // La hora pedida llegó sin respuesta del local.
+                E::HoldExpired => Some(Self::Expired),
                 E::PaymentConfirmed
-                | E::HoldExpired
                 | E::TenantCancel
                 | E::CheckIn
                 | E::Complete

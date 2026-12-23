@@ -213,12 +213,14 @@ pub trait OnboardingStore: Send + Sync + 'static {
         &self,
         context: OnboardingContext,
         dpa_version: &str,
+        gateway: &str,
     ) -> impl Future<Output = Result<Vec<PublishRequirement>, AppError>> + Send;
     /// Evalúa y publica en la misma transacción; con faltantes no escribe nada.
     fn publish(
         &self,
         context: OnboardingContext,
         dpa_version: &str,
+        gateway: &str,
         audit: AuditEntry,
     ) -> impl Future<Output = Result<Vec<PublishRequirement>, AppError>> + Send;
     fn members(
@@ -644,7 +646,9 @@ where
         principal: &Principal,
     ) -> Result<Vec<PublishRequirement>, AppError> {
         let context = Self::authorized(principal, Permission::CatalogWrite, None)?;
-        self.store.publish_check(context, &self.dpa.version).await
+        self.store
+            .publish_check(context, &self.dpa.version, self.payments.name())
+            .await
     }
 
     pub async fn publish(&self, principal: &Principal) -> Result<(), AppError> {
@@ -658,7 +662,7 @@ where
         );
         let missing = self
             .store
-            .publish(context, &self.dpa.version, audit)
+            .publish(context, &self.dpa.version, self.payments.name(), audit)
             .await?;
         if missing.is_empty() {
             Ok(())

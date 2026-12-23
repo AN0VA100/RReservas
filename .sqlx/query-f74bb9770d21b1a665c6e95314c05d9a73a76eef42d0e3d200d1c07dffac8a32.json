@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO login_throttles AS t (email_bidx, failures, blocked_until)\n             VALUES ($1, 1, now())\n             ON CONFLICT (email_bidx) DO UPDATE SET\n                 failures = CASE WHEN t.updated_at < now() - interval '1 day' THEN 1\n                                 ELSE LEAST(t.failures, 1000) + 1 END,\n                 blocked_until = CASE\n                     WHEN t.updated_at < now() - interval '1 day' OR t.failures < $2 THEN now()\n                     ELSE now() + make_interval(secs =>\n                              LEAST($3, 2 ^ LEAST(t.failures - $2, 20))) END,\n                 updated_at = now()\n              WHERE t.blocked_until <= now()\n          RETURNING failures",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "failures",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "login_throttles",
+            "name": "failures"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Int4",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f74bb9770d21b1a665c6e95314c05d9a73a76eef42d0e3d200d1c07dffac8a32"
+}

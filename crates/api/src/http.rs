@@ -47,6 +47,10 @@ pub struct RateLimits {
     pub bookings: Option<Limit>,
     pub reschedule: Option<Limit>,
     pub manage: Option<Limit>,
+    /// Zonas con sesión: `/me`, `/admin` y `/platform`.
+    pub account: Option<Limit>,
+    /// Alta de locales.
+    pub signup: Option<Limit>,
     /// Mensajes entrantes de WhatsApp por teléfono.
     pub whatsapp: Option<Limit>,
 }
@@ -59,6 +63,8 @@ impl Default for RateLimits {
             bookings: limit(3_000, 20),
             reschedule: limit(6_000, 10),
             manage: limit(1_000, 30),
+            account: limit(200, 200),
+            signup: limit(60_000, 5),
             whatsapp: limit(2_000, 30),
         }
     }
@@ -81,6 +87,8 @@ impl HttpSettings {
                 bookings: None,
                 reschedule: None,
                 manage: None,
+                account: None,
+                signup: None,
                 whatsapp: None,
             },
             openapi_enabled: false,
@@ -128,6 +136,8 @@ pub struct Limiters {
     pub(crate) bookings: Option<Config>,
     pub(crate) reschedule: Option<Config>,
     pub(crate) manage: Option<Config>,
+    pub(crate) account: Option<Config>,
+    pub(crate) signup: Option<Config>,
     phones: Option<Arc<DefaultKeyedRateLimiter<String>>>,
 }
 
@@ -146,6 +156,8 @@ impl Limiters {
             bookings: build(limits.bookings),
             reschedule: build(limits.reschedule),
             manage: build(limits.manage),
+            account: build(limits.account),
+            signup: build(limits.signup),
             phones: limits.whatsapp.and_then(|l| {
                 let quota = Quota::with_period(l.every)?.allow_burst(NonZeroU32::new(l.burst)?);
                 Some(Arc::new(RateLimiter::keyed(quota)))
@@ -161,6 +173,8 @@ impl Limiters {
             &self.bookings,
             &self.reschedule,
             &self.manage,
+            &self.account,
+            &self.signup,
         ]
         .into_iter()
         .flatten()
@@ -198,6 +212,17 @@ pub(crate) fn limited(router: Router<SharedState>, config: &Option<Config>) -> R
             router.route_layer(GovernorLayer::new(Arc::clone(config)).error_handler(too_many))
         }
         None => router,
+    }
+}
+
+/// Mayor que cualquier espera propia (pasarela, almacenamiento o `statement_timeout`).
+const REQUEST_DEADLINE: Duration = Duration::from_secs(60);
+
+/// Corta una petición colgada. Lo no confirmado se revierte al soltar la transacción.
+pub(crate) async fn deadline(request: Request, next: Next) -> Response {
+    match tokio::time::timeout(REQUEST_DEADLINE, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
 

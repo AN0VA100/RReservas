@@ -328,6 +328,7 @@ impl CalendarProvider for GoogleCalendarProvider {
         calendar: &str,
         sync_token: Option<&str>,
         since: Timestamp,
+        until: Timestamp,
         page: Option<&str>,
     ) -> Result<Listing, InfraError> {
         let mut url = self.url(&["calendars", calendar, "events"])?;
@@ -339,7 +340,9 @@ impl CalendarProvider for GoogleCalendarProvider {
                 .append_pair("fields", LIST_FIELDS);
             match sync_token {
                 Some(token) => query.append_pair("syncToken", token),
-                None => query.append_pair("timeMin", &since.to_string()),
+                None => query
+                    .append_pair("timeMin", &since.to_string())
+                    .append_pair("timeMax", &until.to_string()),
             };
             if let Some(page) = page {
                 query.append_pair("pageToken", page);

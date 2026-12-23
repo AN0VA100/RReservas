@@ -9,7 +9,7 @@ use application::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     routing::{get, patch, post},
 };
@@ -27,7 +27,7 @@ use crate::{
     },
     routes::{
         attachments::DownloadView,
-        dto::{instant, parse},
+        dto::{Page, instant, parse},
     },
 };
 
@@ -247,13 +247,17 @@ pub async fn my_export(
 }
 
 #[utoipa::path(get, path = "/api/v1/admin/tenants/{tid}/privacy/requests",
-    params(("tid" = Uuid, Path)), security(("bearer" = [])),
+    params(("tid" = Uuid, Path), Page), security(("bearer" = [])),
     responses((status = 200, body = Vec<RequestView>), (status = 403, body = ErrorBody)))]
 pub async fn tenant_requests(
     access: RequirePermission<PrivacyArsopManage>,
     State(state): State<SharedState>,
+    Query(page): Query<Page>,
 ) -> Result<Json<Vec<RequestView>>, ApiError> {
-    let found = state.privacy.tenant_requests(&access.principal).await?;
+    let found = state
+        .privacy
+        .tenant_requests(&access.principal, page.after)
+        .await?;
     Ok(Json(found.into_iter().map(Into::into).collect()))
 }
 
@@ -437,13 +441,17 @@ impl From<CustomerCard> for CustomerView {
 }
 
 #[utoipa::path(get, path = "/api/v1/admin/tenants/{tid}/customers",
-    params(("tid" = Uuid, Path)), security(("bearer" = [])),
+    params(("tid" = Uuid, Path), Page), security(("bearer" = [])),
     responses((status = 200, body = Vec<CustomerView>), (status = 403, body = ErrorBody)))]
 pub async fn customers(
     access: RequirePermission<CustomerCrmRead>,
     State(state): State<SharedState>,
+    Query(page): Query<Page>,
 ) -> Result<Json<Vec<CustomerView>>, ApiError> {
-    let found = state.privacy.customers(&access.principal).await?;
+    let found = state
+        .privacy
+        .customers(&access.principal, page.after)
+        .await?;
     Ok(Json(found.into_iter().map(Into::into).collect()))
 }
 

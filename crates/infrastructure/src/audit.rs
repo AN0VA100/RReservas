@@ -1,7 +1,7 @@
 //! Auditoría *hash-chained* (SPEC §9). `audit_chain_heads FOR UPDATE` serializa los escritores
 //! de cada `scope_key`, así la cadena no se bifurca.
 
-use application::audit::AuditEntry;
+use application::{InfraError, audit::AuditEntry, storage::StorageProvider};
 use domain::TenantId;
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
@@ -146,6 +146,8 @@ pub enum ChainBreak {
     EntryHash { seq_num: i64 },
     /// El último evento no es el que registra `audit_chain_heads` (cola truncada).
     Head { expected: i64, found: i64 },
+    /// El evento anclado fuera de la base ya no está o tiene otro hash.
+    Anchor { seq_num: i64 },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -154,6 +156,60 @@ pub enum VerifyError {
     InvalidScope,
     #[error("error de base de datos")]
     Database(#[from] sqlx::Error),
+    #[error("ancla de auditoría: {0}")]
+    Anchor(InfraError),
+}
+
+/// Resultado de recorrer todas las cadenas.
+#[derive(Debug, Default)]
+pub struct AuditPass {
+    pub intact: u64,
+    pub broken: Vec<(String, ChainBreak)>,
+}
+
+const ANCHOR_BYTES: usize = 256;
+
+/// Verifica cada cadena y publica su último hash fuera de la base (`audit-anchors/`). Quien
+/// reescriba una cadena completa en PostgreSQL no puede cambiar el ancla ya publicada.
+pub async fn verify_all<S: StorageProvider>(
+    pool: &sqlx::PgPool,
+    anchors: &S,
+) -> Result<AuditPass, VerifyError> {
+    let mut tx = pool.begin().await?;
+    crate::db::Scope::System.apply(&mut tx).await?;
+    let scopes = sqlx::query_scalar!(r#"SELECT app.audit_scopes() AS "scope!""#)
+        .fetch_all(&mut *tx)
+        .await?;
+    drop(tx);
+    let mut pass = AuditPass::default();
+    for scope in scopes {
+        let key = format!("audit-anchors/{}", scope.replace(':', "-"));
+        let previous = anchors
+            .get(&key, ANCHOR_BYTES)
+            .await
+            .map_err(VerifyError::Anchor)?
+            .and_then(|bytes| {
+                let text = String::from_utf8(bytes).ok()?;
+                let (seq, hash) = text.split_once(':')?;
+                Some((seq.parse::<i64>().ok()?, hash.to_owned()))
+            });
+        let anchored = previous.as_ref().map(|(seq, hash)| (*seq, hash.as_str()));
+        match walk(pool, &scope, anchored).await? {
+            Ok((seq, hash)) => {
+                let hash: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+                // También al registro del sistema, que sale del servidor con los demás logs.
+                tracing::info!(%scope, seq, %hash, "ancla de auditoría");
+                anchors
+                    .put(&key, "text/plain", format!("{seq}:{hash}").into_bytes())
+                    .await
+                    .map_err(VerifyError::Anchor)?;
+                pass.intact += 1;
+            }
+            // El ancla anterior se conserva como evidencia.
+            Err(defect) => pass.broken.push((scope, defect)),
+        }
+    }
+    Ok(pass)
 }
 
 const PAGE: i64 = 500;
@@ -177,6 +233,15 @@ pub async fn verify_audit_chain(
     pool: &sqlx::PgPool,
     scope_key: &str,
 ) -> Result<Result<i64, ChainBreak>, VerifyError> {
+    Ok(walk(pool, scope_key, None).await?.map(|(seq, _)| seq))
+}
+
+/// `anchored` es el `(seq_num, entry_hash en hexadecimal)` publicado antes.
+async fn walk(
+    pool: &sqlx::PgPool,
+    scope_key: &str,
+    anchored: Option<(i64, &str)>,
+) -> Result<Result<(i64, Vec<u8>), ChainBreak>, VerifyError> {
     let tenant = match scope_key.strip_prefix("tenant:") {
         Some(id) => Some(Uuid::try_parse(id).map_err(|_| VerifyError::InvalidScope)?),
         None if scope_key == "platform" => None,
@@ -250,9 +315,18 @@ pub async fn verify_audit_chain(
             }
             last_seq = seq_num;
             last_hash = event.entry_hash;
+            if let Some((_, expected)) = anchored.filter(|(seq, _)| *seq == seq_num) {
+                let found: String = last_hash.iter().map(|b| format!("{b:02x}")).collect();
+                if found != expected {
+                    return Ok(Err(ChainBreak::Anchor { seq_num }));
+                }
+            }
         }
     }
 
+    if let Some((seq_num, _)) = anchored.filter(|(seq, _)| *seq > last_seq) {
+        return Ok(Err(ChainBreak::Anchor { seq_num }));
+    }
     let head = sqlx::query!(
         "SELECT last_seq, last_hash FROM audit_chain_heads WHERE scope_key = $1",
         scope_key,
@@ -262,7 +336,7 @@ pub async fn verify_audit_chain(
     let (head_seq, head_hash) =
         head.map_or_else(|| (0, GENESIS_HASH.to_vec()), |h| (h.last_seq, h.last_hash));
     Ok(if head_seq == last_seq && head_hash == last_hash {
-        Ok(last_seq)
+        Ok((last_seq, last_hash))
     } else {
         Err(ChainBreak::Head {
             expected: head_seq,

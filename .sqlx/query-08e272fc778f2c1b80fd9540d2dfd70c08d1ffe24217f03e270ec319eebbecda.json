@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outbox_jobs SET status = 'done', locked_at = NULL, locked_by = NULL,\n                    last_error = NULL, updated_at = now()\n              WHERE id = $1 AND locked_by = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "08e272fc778f2c1b80fd9540d2dfd70c08d1ffe24217f03e270ec319eebbecda"
+}

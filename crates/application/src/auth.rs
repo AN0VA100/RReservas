@@ -19,10 +19,12 @@ use zeroize::Zeroizing;
 
 use crate::{
     AppError,
+    outbox::{JobFailure, backoff},
     ports::{
-        AccountRecord, AuthStore, AuthenticationCeremony, BreakGlassStore, IssuedToken, LiveGrant,
-        NewAccount, NewSession, NextRefresh, PendingLogin, Principal, RegistrationCeremony,
-        Rotation, StaffContext, Toolkit,
+        AccountMail, AccountMailJob, AccountMailer, AccountRecord, AuthStore,
+        AuthenticationCeremony, BreakGlassStore, IssuedToken, LiveGrant, NewAccount, NewSession,
+        NextRefresh, PendingLogin, Principal, RegistrationCeremony, Rotation, StaffContext,
+        Toolkit,
     },
 };
 
@@ -63,6 +65,21 @@ pub const fn is_critical(permission: Permission) -> bool {
         | P::PrivacyArsopManage
         | P::PlatformCompliance => false,
     }
+}
+
+/// Vida de los enlaces enviados por correo.
+const VERIFY_TTL: SignedDuration = SignedDuration::from_hours(24);
+const RESET_TTL: SignedDuration = SignedDuration::from_mins(30);
+/// Correos de cuenta por pasada.
+const MAIL_BATCH: usize = 20;
+
+fn check_password(password: &str) -> Result<(), AppError> {
+    if password.chars().count() < PASSWORD_MIN_CHARS || password.len() > PASSWORD_MAX_BYTES {
+        return Err(AppError::InvalidInput(
+            "password: entre 10 y 128 caracteres",
+        ));
+    }
+    Ok(())
 }
 
 pub struct Registration {
@@ -211,13 +228,7 @@ impl<S: AuthStore, T: Toolkit> AuthService<S, T> {
     pub async fn register(&self, input: Registration) -> Result<(), AppError> {
         let email = Email::parse(&input.email)?;
         let phone = input.phone.as_deref().map(PhoneE164::parse).transpose()?;
-        if input.password.chars().count() < PASSWORD_MIN_CHARS
-            || input.password.len() > PASSWORD_MAX_BYTES
-        {
-            return Err(AppError::InvalidInput(
-                "password: entre 10 y 128 caracteres",
-            ));
-        }
+        check_password(&input.password)?;
         let full_name = input.full_name.trim();
         if full_name.is_empty() || full_name.chars().count() > 120 {
             return Err(AppError::InvalidInput(
@@ -246,10 +257,12 @@ impl<S: AuthStore, T: Toolkit> AuthService<S, T> {
             &format!("customers.full_name_enc:{account_id}"),
             full_name.as_bytes(),
         )?;
-        self.store
+        let email_bidx = self.tools.blind_email(&email);
+        let created = self
+            .store
             .create_account(NewAccount {
                 account_id,
-                email_bidx: self.tools.blind_email(&email),
+                email_bidx,
                 phone_bidx: phone.as_ref().map(|p| self.tools.blind_phone(p)),
                 key,
                 email_enc,
@@ -258,7 +271,188 @@ impl<S: AuthStore, T: Toolkit> AuthService<S, T> {
                 full_name_enc,
             })
             .await?;
+        if !created {
+            // La respuesta es la misma; solo el dueño del correo se entera.
+            self.store
+                .queue_account_mail(email_bidx, AccountMail::AlreadyRegistered)
+                .await?;
+        }
         Ok(())
+    }
+
+    // ── Correo verificado y contraseña ──────────────────────────────────────
+
+    /// Siempre responde igual, exista o no la cuenta.
+    pub async fn request_mail(&self, email: &str, kind: AccountMail) -> Result<(), AppError> {
+        let email = Email::parse(email)?;
+        self.store
+            .queue_account_mail(self.tools.blind_email(&email), kind)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn verify_email(&self, token: &str) -> Result<(), AppError> {
+        if self
+            .store
+            .verify_email(self.tools.sha256(token.as_bytes()))
+            .await?
+        {
+            Ok(())
+        } else {
+            Err(AppError::InvalidCredentials)
+        }
+    }
+
+    /// No abre sesión ni salta el segundo factor: después hay que iniciar sesión.
+    pub async fn reset_password(
+        &self,
+        token: &str,
+        password: Zeroizing<String>,
+    ) -> Result<(), AppError> {
+        check_password(&password)?;
+        let hash = self.tools.hash_password(password).await?;
+        if self
+            .store
+            .reset_password(self.tools.sha256(token.as_bytes()), hash)
+            .await?
+        {
+            Ok(())
+        } else {
+            Err(AppError::InvalidCredentials)
+        }
+    }
+
+    /// Exige la contraseña actual y, si hay segundo factor, Step-Up. Cierra todas las sesiones.
+    pub async fn change_password(
+        &self,
+        principal: &Principal,
+        current: Zeroizing<String>,
+        new: Zeroizing<String>,
+    ) -> Result<(), AppError> {
+        self.ensure_current(principal, true).await?;
+        let account = principal.account_id;
+        if self.store.second_factors(account).await?.enrolled() {
+            require_step_up(principal)?;
+        }
+        check_password(&new)?;
+        if current.len() > PASSWORD_MAX_BYTES {
+            return Err(AppError::InvalidCredentials);
+        }
+        if self.store.count_factor_attempt(account).await > MAX_FACTOR_ATTEMPTS {
+            return Err(AppError::TooManyAttempts);
+        }
+        let stored = self.store.password_hash(account).await?;
+        if !self.tools.verify_password(current, stored).await? {
+            return Err(AppError::InvalidCredentials);
+        }
+        self.store.reset_factor_attempts(account).await;
+        let hash = self.tools.hash_password(new).await?;
+        self.store.change_password(account, hash).await?;
+        Ok(())
+    }
+
+    pub async fn revoke_all_sessions(&self, principal: &Principal) -> Result<(), AppError> {
+        self.ensure_current(principal, true).await?;
+        self.store.revoke_all_sessions(principal.account_id).await?;
+        Ok(())
+    }
+
+    /// La cuenta probó ser dueña de su correo.
+    pub async fn require_verified_email(&self, principal: &Principal) -> Result<(), AppError> {
+        if self
+            .active_account(principal.account_id)
+            .await?
+            .email_verified
+        {
+            Ok(())
+        } else {
+            Err(AppError::EmailNotVerified)
+        }
+    }
+
+    /// Trabajos `account.email`: el secreto de cada enlace se crea al enviarlo y nunca se guarda.
+    /// Devuelve cuántos se entregaron.
+    pub async fn deliver_mail<M: AccountMailer>(
+        &self,
+        mailer: &M,
+        worker: &str,
+    ) -> Result<usize, AppError> {
+        let mut sent = 0;
+        for _ in 0..MAIL_BATCH {
+            let Some(job) = self.store.claim_account_mail(worker).await? else {
+                break;
+            };
+            match self.send_mail(mailer, &job).await {
+                Ok(()) => {
+                    self.store
+                        .finish_account_mail(job.id, worker, None, None)
+                        .await?;
+                    sent += 1;
+                }
+                Err(failure) => {
+                    let retry_in = (!failure.permanent && job.attempts < job.max_attempts)
+                        .then(|| backoff(job.attempts));
+                    self.store
+                        .finish_account_mail(job.id, worker, Some(&failure.code), retry_in)
+                        .await?;
+                }
+            }
+        }
+        Ok(sent)
+    }
+
+    async fn send_mail<M: AccountMailer>(
+        &self,
+        mailer: &M,
+        job: &AccountMailJob,
+    ) -> Result<(), JobFailure> {
+        let Some(account) = self
+            .store
+            .account(job.account_id)
+            .await?
+            .filter(|a| a.active)
+        else {
+            return Ok(());
+        };
+        let Some(sealed) = &account.email_enc else {
+            return Ok(());
+        };
+        let ttl = match job.kind {
+            AccountMail::VerifyEmail if account.email_verified => return Ok(()),
+            AccountMail::VerifyEmail => Some(VERIFY_TTL),
+            AccountMail::ResetPassword => Some(RESET_TTL),
+            AccountMail::AlreadyRegistered => None,
+        };
+        let plain = self
+            .tools
+            .decrypt(&account.key, &email_context(job.account_id), sealed)?;
+        let to = Zeroizing::new(String::from_utf8_lossy(&plain).into_owned());
+        let token = match ttl {
+            Some(ttl) => {
+                let secret = self.tools.random_secret()?;
+                let token = Zeroizing::new(hex(secret.as_slice()));
+                let expires_at = now().checked_add(ttl).map_err(|_| AppError::Conflict)?;
+                self.store
+                    .save_account_token(
+                        job.account_id,
+                        job.kind,
+                        self.tools.sha256(token.as_bytes()),
+                        expires_at,
+                    )
+                    .await?;
+                Some(token)
+            }
+            None => None,
+        };
+        // Cada intento lleva un enlace distinto: no se pueden deduplicar entre sí.
+        let key = format!("{}:{}", job.id, job.attempts);
+        mailer
+            .deliver_account(&to, job.kind, token.as_ref().map(|t| t.as_str()), &key)
+            .await
+            .map_err(|e| JobFailure {
+                code: e.code,
+                permanent: e.permanent,
+            })
     }
 
     pub async fn login(
@@ -271,19 +465,36 @@ impl<S: AuthStore, T: Toolkit> AuthService<S, T> {
         if password.len() > PASSWORD_MAX_BYTES {
             return Err(AppError::InvalidCredentials);
         }
-        let credentials = match Email::parse(email) {
-            Ok(email) => {
-                self.store
-                    .credentials_by_email(self.tools.blind_email(&email))
-                    .await?
+        let bidx = Email::parse(email)
+            .ok()
+            .map(|email| self.tools.blind_email(&email));
+        let credentials = match bidx {
+            Some(bidx) => {
+                // Cuenta igual para correos sin cuenta: la espera no revela cuáles existen.
+                if !self.store.claim_login_attempt(bidx).await? {
+                    return Err(AppError::TooManyAttempts);
+                }
+                self.store.credentials_by_email(bidx).await?
             }
-            Err(_) => None,
+            None => None,
         };
         let hash = credentials.as_ref().and_then(|c| c.password_hash.clone());
-        let verified = self.tools.verify_password(password, hash).await?;
+        let verified = self
+            .tools
+            .verify_password(password.clone(), hash.clone())
+            .await?;
         let Some(credentials) = credentials.filter(|_| verified) else {
             return Err(AppError::InvalidCredentials);
         };
+        if let Some(bidx) = bidx {
+            self.store.clear_login_attempts(bidx).await?;
+        }
+        if let Some(old) = hash.filter(|h| self.tools.password_needs_rehash(h)) {
+            let new = self.tools.hash_password(password).await?;
+            self.store
+                .upgrade_password_hash(credentials.account_id, &old, new)
+                .await?;
+        }
 
         let account_id = credentials.account_id;
         let account = self.active_account(account_id).await?;
@@ -394,7 +605,8 @@ impl<S: AuthStore, T: Toolkit> AuthService<S, T> {
             .checked_add(self.refresh_ttl)
             .map_err(|_| AppError::InvalidSession)?;
         let access = self.tools.issue_access_token(&principal)?;
-        self.store
+        let opened = self
+            .store
             .create_session(NewSession {
                 principal,
                 family_id: Uuid::new_v4(),
@@ -403,6 +615,9 @@ impl<S: AuthStore, T: Toolkit> AuthService<S, T> {
                 expires_at,
             })
             .await?;
+        if !opened {
+            return Err(AppError::InvalidCredentials);
+        }
         Ok(SessionTokens {
             access,
             refresh,

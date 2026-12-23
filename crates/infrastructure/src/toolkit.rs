@@ -47,6 +47,10 @@ impl Toolkit for CryptoToolkit {
         self.passwords.verify(password, hash).await
     }
 
+    fn password_needs_rehash(&self, hash: &str) -> bool {
+        self.passwords.needs_rehash(hash)
+    }
+
     fn new_data_key(&self, scope: KeyScope, scope_id: Uuid) -> Result<WrappedKey, InfraError> {
         self.envelope.new_data_key(scope, scope_id)
     }

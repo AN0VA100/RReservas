@@ -61,12 +61,6 @@ pub trait AttachmentTx: BookingTx {
         &mut self,
         booking: BookingId,
     ) -> impl Future<Output = StoreResult<u32>> + Send;
-    /// Hay un consentimiento otorgado y no revocado para la reserva.
-    fn has_booking_consent(
-        &mut self,
-        booking: BookingId,
-        purpose: PrivacyPurpose,
-    ) -> impl Future<Output = StoreResult<bool>> + Send;
     /// Como `insert_privacy_consent`, pero toma el local de la reserva.
     fn record_booking_consent(
         &mut self,
@@ -164,8 +158,11 @@ fn accepts_uploads(status: BookingStatus) -> bool {
 
 fn occupies_slot(a: &AttachmentRecord) -> bool {
     match a.status {
-        AttachmentStatus::Ready | AttachmentStatus::Processing => true,
-        AttachmentStatus::PendingUpload => a.age_secs <= UPLOAD_WINDOW_SECS,
+        AttachmentStatus::Ready => true,
+        // Un proceso caído deja la imagen en `processing`: no ocupa el cupo para siempre.
+        AttachmentStatus::Processing | AttachmentStatus::PendingUpload => {
+            a.age_secs <= UPLOAD_WINDOW_SECS
+        }
         AttachmentStatus::Rejected | AttachmentStatus::Deleted => false,
     }
 }
@@ -336,11 +333,6 @@ where
             return Err(AppError::Conflict);
         }
         let staged = upload_key(attachment);
-        let bytes = self
-            .storage
-            .get(&staged, MAX_IMAGE_BYTES)
-            .await?
-            .ok_or(AppError::InvalidInput("archivo no subido o mayor que 5 MB"))?;
         // `processing` impide que dos confirmaciones trabajen a la vez.
         if !tx
             .move_attachment(
@@ -354,7 +346,12 @@ where
         }
         tx.commit().await?;
 
-        let outcome = self.process(&found, bytes).await;
+        // Fuera de la transacción: la red del almacenamiento no retiene una conexión.
+        let outcome = match self.storage.get(&staged, MAX_IMAGE_BYTES).await {
+            Ok(Some(bytes)) => self.process(&found, bytes).await,
+            Ok(None) => Err(AppError::InvalidInput("archivo no subido o mayor que 5 MB")),
+            Err(error) => Err(error.into()),
+        };
         let mut tx = self.store.begin(client.context()).await?;
         let result = match outcome {
             Ok(Ok(image)) => {
@@ -442,6 +439,13 @@ where
             Permission::BookingSensitiveRead,
             &booking_target(&record, &allocations),
         )?;
+        // Revocar corta la lectura de inmediato; el archivo se borra con la retención normal.
+        if !tx
+            .has_booking_consent(booking, PrivacyPurpose::SensitiveDataProcessing)
+            .await?
+        {
+            return Err(AppError::ConsentRevoked);
+        }
         Ok(tx)
     }
 

@@ -31,7 +31,7 @@ use infrastructure::{
     },
 };
 use jiff::SignedDuration;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
@@ -57,6 +57,77 @@ pub struct Config {
     /// Solo con almacenamiento local: dónde escucha su servidor de archivos.
     pub storage_bind: Option<SocketAddr>,
     pub allowed_origins: Vec<String>,
+    pub audit_interval: Duration,
+}
+
+/// `APP_ENV`: en producción nada se simula ni se deja por defecto en silencio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Environment {
+    Development,
+    Production,
+}
+
+impl Environment {
+    fn from_env() -> Result<Self, ConfigError> {
+        match optional("APP_ENV", "development".to_owned())?.as_str() {
+            "development" => Ok(Self::Development),
+            "production" => Ok(Self::Production),
+            _ => Err(ConfigError::Invalid("APP_ENV")),
+        }
+    }
+
+    /// Proveedor elegido. En producción debe ser explícito y no uno de desarrollo.
+    fn provider(
+        self,
+        name: &'static str,
+        default: &str,
+        simulated: &[&str],
+    ) -> Result<String, ConfigError> {
+        match self {
+            Self::Development => optional(name, default.to_owned()),
+            Self::Production => {
+                let value = required(name)?;
+                if simulated.contains(&value.as_str()) {
+                    return Err(ConfigError::Invalid(name));
+                }
+                Ok(value)
+            }
+        }
+    }
+
+    /// Un texto en borrador no respalda una retención ni un consentimiento.
+    fn check_documents(self, documents: &LegalDocuments) -> Result<(), ConfigError> {
+        if self == Self::Development {
+            return Ok(());
+        }
+        for (document, name) in [
+            (
+                &documents.payment_non_refundable,
+                "LEGAL_NON_REFUNDABLE_VERSION",
+            ),
+            (&documents.age_18_plus, "LEGAL_AGE_VERSION"),
+            (
+                &documents.sensitive_data_processing,
+                "LEGAL_SENSITIVE_VERSION",
+            ),
+            (&documents.operational_reminders, "LEGAL_REMINDERS_VERSION"),
+            (&documents.dpa, "LEGAL_DPA_VERSION"),
+        ] {
+            if document.is_draft() {
+                return Err(ConfigError::Invalid(name));
+            }
+        }
+        // La exclusión del retracto debe informarse de forma expresa (Ley 19.496, art. 3 bis).
+        if !documents
+            .payment_non_refundable
+            .text
+            .to_lowercase()
+            .contains("retracto")
+        {
+            return Err(ConfigError::Invalid("LEGAL_NON_REFUNDABLE_TEXT"));
+        }
+        Ok(())
+    }
 }
 
 /// Textos legales definitivos por entorno; lo no definido usa el borrador.
@@ -149,8 +220,11 @@ fn envelope() -> Result<EnvelopeCrypto, ConfigError> {
     Ok(crypto)
 }
 
-fn payment_provider() -> Result<Gateway, ConfigError> {
-    match optional("PAYMENT_PROVIDER", "mock".to_owned())?.as_str() {
+fn payment_provider(environment: Environment) -> Result<Gateway, ConfigError> {
+    match environment
+        .provider("PAYMENT_PROVIDER", "mock", &["mock"])?
+        .as_str()
+    {
         "mock" => mock_provider(),
         "mercadopago" => MercadoPagoCheckoutPro::new(MercadoPagoUrls {
             api_base: public_api_url()?.ok_or(ConfigError::Missing("PUBLIC_API_URL"))?,
@@ -160,13 +234,15 @@ fn payment_provider() -> Result<Gateway, ConfigError> {
         .map_err(|_| ConfigError::Invalid("PAYMENT_PROVIDER")),
         "webpay" => {
             // Sin valor por defecto: cobrar de verdad o de prueba se elige a propósito.
-            let environment = match required("WEBPAY_ENVIRONMENT")?.as_str() {
-                "integration" => WebpayEnvironment::Integration,
+            let webpay = match required("WEBPAY_ENVIRONMENT")?.as_str() {
+                "integration" if environment == Environment::Development => {
+                    WebpayEnvironment::Integration
+                }
                 "production" => WebpayEnvironment::Production,
                 _ => return Err(ConfigError::Invalid("WEBPAY_ENVIRONMENT")),
             };
             let api_base = public_api_url()?.ok_or(ConfigError::Missing("PUBLIC_API_URL"))?;
-            TransbankWebpayPlus::new(environment, api_base)
+            TransbankWebpayPlus::new(webpay, api_base)
                 .map(Gateway::from)
                 .map_err(|_| ConfigError::Invalid("PAYMENT_PROVIDER"))
         }
@@ -195,8 +271,11 @@ fn public_api_url() -> Result<Option<String>, ConfigError> {
     https_optional("PUBLIC_API_URL")
 }
 
-fn integrations() -> Result<Integrations, ConfigError> {
-    let (email, app_url) = match optional("EMAIL_PROVIDER", "dev".to_owned())?.as_str() {
+fn integrations(environment: Environment) -> Result<Integrations, ConfigError> {
+    let (email, app_url) = match environment
+        .provider("EMAIL_PROVIDER", "dev", &["dev"])?
+        .as_str()
+    {
         "dev" => (
             Transport::Dev(Arc::new(DevMailbox::default())),
             optional("PUBLIC_APP_URL", "http://localhost:5173".to_owned())?,
@@ -214,7 +293,7 @@ fn integrations() -> Result<Integrations, ConfigError> {
     // Sin URL pública no hay avisos de Google: se sincroniza solo periódicamente.
     let calendar = GoogleCalendarProvider::new(public_api_url()?)
         .map_err(|_| ConfigError::Invalid("PUBLIC_API_URL"))?;
-    let whatsapp = whatsapp(&app_url)?;
+    let whatsapp = whatsapp(environment, &app_url)?;
     Ok(Integrations {
         whatsapp,
         email,
@@ -225,11 +304,16 @@ fn integrations() -> Result<Integrations, ConfigError> {
 }
 
 /// `WHATSAPP_PROVIDER`: `disabled` (por defecto), `dev` (no envía nada fuera) o `meta`.
-fn whatsapp(app_url: &str) -> Result<Option<WhatsAppChannel>, ConfigError> {
+fn whatsapp(
+    environment: Environment,
+    app_url: &str,
+) -> Result<Option<WhatsAppChannel>, ConfigError> {
     let provider = optional("WHATSAPP_PROVIDER", "disabled".to_owned())?;
     let messenger = match provider.as_str() {
         "disabled" => return Ok(None),
-        "dev" => Messenger::Dev(Arc::new(DevWhatsApp::default())),
+        "dev" if environment == Environment::Development => {
+            Messenger::Dev(Arc::new(DevWhatsApp::default()))
+        }
         "meta" => {
             https_url(app_url, "PUBLIC_APP_URL")?;
             let token = Zeroizing::new(required("WHATSAPP_ACCESS_TOKEN")?);
@@ -292,7 +376,10 @@ fn host_of(url: &str) -> Option<String> {
 }
 
 /// Proveedor de archivos y, si es local, la dirección de su servidor.
-fn storage(allowed_origins: &[String]) -> Result<(Storage, Option<SocketAddr>), ConfigError> {
+fn storage(
+    environment: Environment,
+    allowed_origins: &[String],
+) -> Result<(Storage, Option<SocketAddr>), ConfigError> {
     // Las descargas salen de un dominio donde el navegador no envía cookies de la aplicación.
     let separate = |url: &str, name: &'static str| {
         let host = host_of(url).ok_or(ConfigError::Invalid(name))?;
@@ -304,7 +391,10 @@ fn storage(allowed_origins: &[String]) -> Result<(Storage, Option<SocketAddr>), 
         }
         Ok(())
     };
-    match optional("STORAGE_PROVIDER", "local".to_owned())?.as_str() {
+    match environment
+        .provider("STORAGE_PROVIDER", "local", &["local"])?
+        .as_str()
+    {
         "local" => {
             let public = optional(
                 "LOCAL_STORAGE_PUBLIC_URL",
@@ -382,10 +472,20 @@ fn jwt() -> Result<JwtKeys, ConfigError> {
 
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
+        let environment = Environment::from_env()?;
+        let documents = documents()?;
+        environment.check_documents(&documents)?;
         let pool = PgPoolOptions::new()
             .max_connections(optional("DATABASE_MAX_CONNECTIONS", 10)?)
-            .connect_lazy(&required("DATABASE_URL")?)
-            .map_err(|_| ConfigError::Invalid("DATABASE_URL"))?;
+            .connect_lazy_with(
+                required("DATABASE_URL")?
+                    .parse::<PgConnectOptions>()
+                    .map_err(|_| ConfigError::Invalid("DATABASE_URL"))?
+                    .options([
+                        ("statement_timeout", "30s"),
+                        ("idle_in_transaction_session_timeout", "60s"),
+                    ]),
+            );
         let passwords = Argon2Hasher::new(Argon2Settings {
             memory_kib: optional("ARGON2_MEMORY_KIB", 65_536)?,
             iterations: optional("ARGON2_ITERATIONS", 3)?,
@@ -413,7 +513,7 @@ impl Config {
             .map(|o| o.trim().to_owned())
             .filter(|o| !o.is_empty())
             .collect();
-        let (files, storage_bind) = storage(&allowed_origins)?;
+        let (files, storage_bind) = storage(environment, &allowed_origins)?;
         let files = Arc::new(files);
         let response_days: u32 = optional("ARSOP_RESPONSE_DAYS", 30)?;
         if !(1..=90).contains(&response_days) {
@@ -424,13 +524,13 @@ impl Config {
             PgAuthStore::new(pool),
             tools,
             SignedDuration::from_hours(refresh_days * 24),
-            documents()?,
+            documents,
             allowed_origins.clone(),
-            payment_provider()?,
+            payment_provider(environment)?,
             Arc::clone(&files),
         );
         state.privacy = state.privacy.with_response_days(response_days);
-        state = state.with_integrations(integrations()?);
+        state = state.with_integrations(integrations(environment)?);
         state = state.with_http(HttpSettings {
             openapi_enabled: optional("OPENAPI_ENABLED", false)?,
             ..HttpSettings::default()
@@ -447,6 +547,7 @@ impl Config {
             privacy_interval: seconds("PRIVACY_JOBS_INTERVAL_SECS", 15, 3_600)?,
             retention_interval: seconds("RETENTION_INTERVAL_SECS", 86_400, 86_400)?,
             outbox_interval: seconds("OUTBOX_INTERVAL_SECS", 5, 3_600)?,
+            audit_interval: seconds("AUDIT_VERIFY_INTERVAL_SECS", 86_400, 86_400)?,
             storage: files,
             storage_bind,
             allowed_origins,
@@ -455,5 +556,59 @@ impl Config {
             state: Arc::new(state),
             hold_expiry_interval: Duration::from_secs(interval),
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn legal(version: &str, text: &str) -> LegalDocument {
+        LegalDocument {
+            version: version.to_owned(),
+            text: text.to_owned(),
+        }
+    }
+
+    #[test]
+    fn production_rejects_drafts_and_a_text_without_the_withdrawal_exclusion() {
+        let production = Environment::Production;
+        let drafts = LegalDocuments::default();
+        assert!(production.check_documents(&drafts).is_err());
+        assert!(Environment::Development.check_documents(&drafts).is_ok());
+
+        let mut signed = LegalDocuments {
+            payment_non_refundable: legal("v1", "No hay devolución."),
+            age_18_plus: legal("v1", "t"),
+            sensitive_data_processing: legal("v1", "t"),
+            operational_reminders: legal("v1", "t"),
+            dpa: legal("v1", "t"),
+        };
+        assert!(production.check_documents(&signed).is_err());
+        signed.payment_non_refundable = legal("v1", "Se excluye el derecho a Retracto.");
+        assert!(production.check_documents(&signed).is_ok());
+    }
+
+    #[test]
+    fn production_needs_an_explicit_real_provider() {
+        // Una variable que nadie define: en producción falta, en desarrollo vale el defecto.
+        const NAME: &str = "RESERVAS_TEST_UNSET_PROVIDER";
+        assert!(matches!(
+            Environment::Production.provider(NAME, "mock", &["mock"]),
+            Err(ConfigError::Missing(NAME))
+        ));
+        assert_eq!(
+            Environment::Development
+                .provider(NAME, "mock", &["mock"])
+                .unwrap(),
+            "mock"
+        );
+        // `PATH` siempre existe: sirve de valor simulado sin tocar el entorno del proceso.
+        let path = env::var("PATH").unwrap();
+        assert!(matches!(
+            Environment::Production.provider("PATH", "x", &[path.as_str()]),
+            Err(ConfigError::Invalid("PATH"))
+        ));
     }
 }

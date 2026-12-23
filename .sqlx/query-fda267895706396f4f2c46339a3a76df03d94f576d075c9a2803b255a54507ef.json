@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM login_throttles\n              WHERE email_bidx = (SELECT email_bidx FROM accounts WHERE id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fda267895706396f4f2c46339a3a76df03d94f576d075c9a2803b255a54507ef"
+}

@@ -64,6 +64,18 @@ impl PaymentProvider for Gateway {
         delegate!(self, p => p.requires_account())
     }
 
+    fn commit_captures(&self) -> bool {
+        delegate!(self, p => p.commit_captures())
+    }
+
+    async fn status(
+        &self,
+        account: &GatewayAccount,
+        external_payment_id: &str,
+    ) -> Result<Option<VerifiedPayment>, InfraError> {
+        delegate!(self, p => p.status(account, external_payment_id).await)
+    }
+
     async fn create_checkout(
         &self,
         account: &GatewayAccount,

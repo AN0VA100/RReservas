@@ -38,6 +38,16 @@ const SYNC_EVERY: SignedDuration = SignedDuration::from_mins(15);
 const RENEW_BEFORE: SignedDuration = SignedDuration::from_hours(24);
 /// Tope de páginas de una sincronización.
 const MAX_PAGES: usize = 200;
+/// Hasta dónde se leen los calendarios externos (12 meses).
+const WINDOW: SignedDuration = SignedDuration::from_hours(24 * 365);
+const FULL_EVERY: SignedDuration = SignedDuration::from_hours(24 * 30);
+
+fn ahead(from: Timestamp, by: SignedDuration) -> Result<Timestamp, JobFailure> {
+    from.checked_add(by).map_err(|_| JobFailure {
+        code: "calendar_window".to_owned(),
+        permanent: true,
+    })
+}
 const MAX_EVENT_ID_CHARS: usize = 1_024;
 
 // ── Proveedor ───────────────────────────────────────────────────────────────
@@ -111,13 +121,14 @@ pub trait CalendarProvider: Send + Sync + 'static {
         calendar: &str,
         event_id: &str,
     ) -> impl Future<Output = InfraResult<()>> + Send;
-    /// Sin `sync_token`: eventos desde `since`.
+    /// Sin `sync_token`: eventos entre `since` y `until`.
     fn list_events(
         &self,
         account: &GatewayAccount,
         calendar: &str,
         sync_token: Option<&str>,
         since: Timestamp,
+        until: Timestamp,
         page: Option<&str>,
     ) -> impl Future<Output = InfraResult<Listing>> + Send;
     /// Abre un canal de avisos. `None` si este despliegue no puede recibirlos.
@@ -151,6 +162,8 @@ pub struct SyncState {
     pub watch_resource_id: Option<String>,
     pub watch_expires_at: Option<Timestamp>,
     pub last_synced_at: Option<Timestamp>,
+    /// Última vez que se leyó la ventana completa.
+    pub full_synced_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -452,6 +465,7 @@ where
         sync_token: Option<&str>,
     ) -> Result<Option<SyncChanges>, JobFailure> {
         let now = Timestamp::now();
+        let until = ahead(now, WINDOW)?;
         let mut events = Vec::new();
         let mut page: Option<String> = None;
         let mut next_token = None;
@@ -463,6 +477,7 @@ where
                     &state.calendar_id,
                     sync_token,
                     now,
+                    until,
                     page.as_deref(),
                 )
                 .await?;
@@ -513,7 +528,8 @@ where
                     if !event.cancelled
                         && !event.free
                         && !own.contains(&event.id)
-                        && range.end() > now =>
+                        && range.end() > now
+                        && range.start() < until =>
                 {
                     changes.busy.push(BusyEvent {
                         event_id: event.id,
@@ -540,10 +556,15 @@ where
         else {
             return Ok(());
         };
-        let token = state.sync_token.clone();
-        let mut changes = self
-            .fetch(tenant, &account, &state, token.as_deref())
-            .await?;
+        // El token conserva la ventana con que nació: una vez al mes se relee completa.
+        let fresh = match state.full_synced_at {
+            Some(at) => ahead(at, FULL_EVERY)? > Timestamp::now(),
+            None => false,
+        };
+        let mut changes = match state.sync_token.clone().filter(|_| fresh) {
+            Some(token) => self.fetch(tenant, &account, &state, Some(&token)).await?,
+            None => None,
+        };
         if changes.is_none() {
             self.store.reset_sync_token(tenant, state.id).await?;
             state.sync_token = None;

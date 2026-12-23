@@ -32,6 +32,22 @@ impl RefundStatus {
     }
 }
 
+// Intento de cobro ante el proveedor. Solo uno por pago puede estar `committing`.
+db_enum!(AttemptStatus {
+    // Entregado al navegador; aún no se confirmó.
+    Open => "open",
+    // Se pidió la confirmación y no se conoce el resultado.
+    Committing => "committing",
+    Settled => "settled",
+    // La reserva se pagó con otro intento: este nunca se confirma.
+    Superseded => "superseded",
+    // Rechazado o vencido, sin cargo.
+    Closed => "closed",
+    // Cargo duplicado por devolver.
+    RefundPending => "refund_pending",
+    Refunded => "refunded",
+});
+
 /// Faltas imputables al cliente: retienen el 100% del pago, sea abono o total.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClientFault {

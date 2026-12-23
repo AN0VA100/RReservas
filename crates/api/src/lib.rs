@@ -12,6 +12,7 @@ pub mod workers;
 use std::{sync::Arc, time::Instant};
 
 use application::{
+    AppError, InfraError,
     attachments::AttachmentService,
     auth::AuthService,
     availability::AvailabilityProjector,
@@ -22,6 +23,7 @@ use application::{
     expiry::HoldExpiry,
     notifications::NotificationService,
     onboarding::OnboardingService,
+    oversight::OversightService,
     payments::PaymentService,
     privacy::PrivacyService,
     reschedule::RescheduleService,
@@ -47,6 +49,7 @@ use infrastructure::{
     notification_store::PgNotificationStore,
     onboarding_store::PgOnboardingStore,
     outbox_store::PgOutboxStore,
+    oversight_store::PgOversightStore,
     payments::Gateway,
     storage::Storage,
     store::PgAuthStore,
@@ -59,7 +62,7 @@ use sqlx::PgPool;
 
 use crate::{
     http::{HttpSettings, Limiters, limited},
-    workers::outbox_dispatcher::OutboxDispatcher,
+    workers::{Heartbeats, outbox_dispatcher::OutboxDispatcher},
 };
 
 const BODY_LIMIT_BYTES: usize = 64 * 1024;
@@ -171,6 +174,7 @@ pub struct AppState {
     pub onboarding: Onboarding,
     pub auth: Auth,
     pub break_glass: BreakGlassService<PgBreakGlassStore>,
+    pub oversight: OversightService<PgOversightStore>,
     /// Orígenes aceptados en mutaciones con cookie (CSRF).
     pub allowed_origins: Vec<String>,
     pub bookings: BookingService<PgBookingStore, CryptoToolkit>,
@@ -183,9 +187,19 @@ pub struct AppState {
     pub pool: PgPool,
     pub http: HttpSettings,
     pub limiters: Limiters,
+    pub heartbeats: Heartbeats,
+    pub storage: Arc<Storage>,
+    account_mailer: TemplatedMailer<Transport>,
+    /// Identifica a este proceso en los trabajos que toma.
+    worker: Arc<str>,
 }
 
 impl AppState {
+    /// Vuelve a envolver con la KEK vigente todas las claves que usan una anterior.
+    pub async fn rewrap_keys(&self) -> Result<u64, InfraError> {
+        infrastructure::key_rotation::rewrap_all(&self.pool, &self.tools.envelope).await
+    }
+
     /// Arma los servicios sobre un mismo *pool* de `app_runtime`.
     #[must_use]
     #[expect(
@@ -208,6 +222,7 @@ impl AppState {
         let payment_provider = Arc::new(payment_provider.into());
         let http = HttpSettings::default();
         let defaults = Integrations::default();
+        let account_mailer = TemplatedMailer::new(defaults.email.clone(), defaults.app_url.clone());
         let (notifications, sync) = outbound(
             &pool,
             &tools,
@@ -220,6 +235,10 @@ impl AppState {
             sync,
             payment_return_url: defaults.payment_return_url,
             whatsapp: None,
+            heartbeats: Heartbeats::default(),
+            storage: Arc::clone(&storage),
+            account_mailer,
+            worker: format!("api-{}", uuid::Uuid::new_v4().simple()).into(),
             tools: Arc::clone(&tools),
             pool: pool.clone(),
             http,
@@ -241,6 +260,7 @@ impl AppState {
                 dpa,
             ),
             auth: AuthService::new(Arc::new(auth_store), Arc::clone(&tools), refresh_ttl),
+            oversight: OversightService::new(Arc::new(PgOversightStore::new(pool.clone()))),
             break_glass: BreakGlassService::new(Arc::new(PgBreakGlassStore::new(pool.clone()))),
             allowed_origins,
             bookings: BookingService::new(Arc::clone(&bookings), Arc::clone(&tools), documents),
@@ -259,6 +279,8 @@ impl AppState {
     /// Conecta los proveedores de correo, calendario y WhatsApp.
     #[must_use]
     pub fn with_integrations(mut self, integrations: Integrations) -> Self {
+        self.account_mailer =
+            TemplatedMailer::new(integrations.email.clone(), integrations.app_url.clone());
         (self.notifications, self.sync) = outbound(
             &self.pool,
             &self.tools,
@@ -290,8 +312,16 @@ impl AppState {
             Arc::new(PgOutboxStore::new(self.pool.clone())),
             self.notifications.clone(),
             self.sync.clone(),
+            self.payments.clone(),
             self.whatsapp.as_ref().map(|w| w.bot.clone()),
         )
+    }
+
+    /// Envía los correos de cuenta pendientes.
+    pub async fn deliver_account_mail(&self) -> Result<usize, AppError> {
+        self.auth
+            .deliver_mail(&self.account_mailer, &self.worker)
+            .await
     }
 
     /// Sustituye los límites de peticiones y la publicación de OpenAPI.
@@ -326,8 +356,11 @@ impl Default for Zones {
                 .merge(routes::admin_bookings::router())
                 .merge(routes::calendars::admin())
                 .merge(routes::attachments::admin())
-                .merge(routes::privacy::admin()),
-            platform: routes::break_glass::platform().merge(routes::privacy::platform()),
+                .merge(routes::privacy::admin())
+                .merge(routes::oversight::admin()),
+            platform: routes::break_glass::platform()
+                .merge(routes::privacy::platform())
+                .merge(routes::oversight::platform()),
         }
     }
 }
@@ -366,16 +399,25 @@ pub fn router(state: SharedState, zones: Zones) -> Router {
         .merge(limited(directory, &limits.directory))
         .merge(limited(bookings, &limits.bookings))
         .merge(limited(manage, &limits.manage))
-        .merge(routes::onboarding::signup())
+        .merge(limited(routes::onboarding::signup(), &limits.signup))
         .merge(routes::webhooks::router())
         .merge(routes::whatsapp::router())
         .merge(limited(routes::webhooks::webpay(), &limits.manage))
         .merge(routes::system::health())
-        .nest("/me", guard(&state, me, Audience::Customer))
-        .nest("/admin", guard(&state, admin, Audience::Staff))
+        .nest(
+            "/me",
+            limited(guard(&state, me, Audience::Customer), &limits.account),
+        )
+        .nest(
+            "/admin",
+            limited(guard(&state, admin, Audience::Staff), &limits.account),
+        )
         .nest(
             "/platform",
-            guard(&state, zones.platform, Audience::PlatformAdmin),
+            limited(
+                guard(&state, zones.platform, Audience::PlatformAdmin),
+                &limits.account,
+            ),
         );
     if state.http.openapi_enabled {
         api = api.merge(routes::system::openapi());
@@ -391,6 +433,7 @@ pub fn router(state: SharedState, zones: Zones) -> Router {
             http::csrf,
         ))
         .layer(http::cors(&state.allowed_origins))
+        .layer(middleware::from_fn(http::deadline))
         .layer(middleware::from_fn(access_log))
         .layer(middleware::from_fn(http::security_headers))
         .with_state(state)

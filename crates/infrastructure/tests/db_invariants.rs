@@ -165,10 +165,10 @@ async fn every_scoped_table_forces_rls() {
           AND c.relname NOT IN ('_sqlx_migrations', 'spatial_ref_sys', 'encryption_keys',
             'accounts', 'password_credentials', 'passkey_credentials', 'mfa_factors',
             'auth_sessions', 'platform_admins', 'data_processors', 'security_incidents',
-            'whatsapp_inbound_events')";
+            'whatsapp_inbound_events', 'account_tokens', 'login_throttles')";
     assert_eq!(count(&mut db, unprotected).await, 0);
     let protected = "pg_class WHERE relrowsecurity AND relforcerowsecurity";
-    assert_eq!(count(&mut db, protected).await, 32);
+    assert_eq!(count(&mut db, protected).await, 33);
 }
 
 #[tokio::test]
@@ -330,7 +330,8 @@ async fn expiring_holds_touches_only_expired_ones() {
     )
     .await;
     let row = sqlx::query(call).fetch_one(&mut db).await.unwrap();
-    assert_eq!(row.get::<i32, _>(0), 1);
+    let expired: Option<sqlx::types::Uuid> = row.get(0);
+    assert!(expired.is_some());
     run(&mut db, "RESET ROLE").await.unwrap();
     // Acotado al local sembrado: otras pruebas comparten la base.
     let expired = format!("bookings WHERE status = 'expired' AND tenant_id = '{TENANT_A}'");
@@ -715,4 +716,22 @@ async fn blocked_range_always_covers_the_service() {
              tstzrange('2031-01-01 14:00Z', '2031-01-01 14:45Z'))"
     );
     assert_eq!(attempt(&mut db, insert).await, Err("23514".into()));
+}
+
+#[tokio::test]
+async fn the_service_refuses_a_role_that_could_bypass_rls() {
+    for (var, safe) in [
+        ("DATABASE_URL", true),
+        ("MIGRATOR_DATABASE_URL", false),
+        ("TEST_ADMIN_DATABASE_URL", false),
+    ] {
+        let pool = sqlx::PgPool::connect(&std::env::var(var).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            infrastructure::db::check_runtime_role(&pool).await.unwrap(),
+            safe,
+            "{var}"
+        );
+    }
 }

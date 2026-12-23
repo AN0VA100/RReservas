@@ -100,8 +100,13 @@ impl<S: BookingStore> AvailabilityProjector<S> {
 
         let mut days: Vec<(jiff::civil::Date, Option<Timestamp>)> =
             dates.into_iter().map(|date| (date, None)).collect();
+        let required = tx.active_requirements().await?;
         for service in tx.active_services().await? {
-            let requirements = tx.requirements(service.id).await?;
+            let requirements: Vec<_> = required
+                .iter()
+                .filter(|(id, _)| *id == service.id)
+                .map(|(_, r)| *r)
+                .collect();
             // La atención más corta del servicio, sin extras.
             let timing = ServiceTiming {
                 duration_min: service_duration(

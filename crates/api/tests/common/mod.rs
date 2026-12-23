@@ -202,11 +202,17 @@ impl App {
         .await
     }
 
-    /// Cuenta registrada y su identificador.
+    /// Cuenta registrada, con el correo ya confirmado, y su identificador.
     pub async fn account(&self) -> (String, Uuid) {
         let email = self.register().await;
         let token = self.login(&email, "customer", None).await.token();
-        (email, subject(&token))
+        let id = subject(&token);
+        self.execute(
+            "UPDATE accounts SET email_verified_at = now() WHERE id = $1",
+            id,
+        )
+        .await;
+        (email, id)
     }
 
     pub async fn tenant(&self) -> Uuid {

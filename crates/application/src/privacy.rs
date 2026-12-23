@@ -31,10 +31,11 @@ type AccountIdentity = (Option<String>, Option<String>, Option<String>);
 
 pub const JOB_PRIVACY_EXPORT: &str = "privacy.export";
 pub const JOB_PRIVACY_SUPPRESS: &str = "privacy.suppress";
+pub const JOB_PRIVACY_DELETE_FILE: &str = "privacy.delete_file";
 /// Plazo de respuesta por defecto; configurable, a validar con asesoría legal.
 pub const DEFAULT_RESPONSE_DAYS: u32 = 30;
 /// Tiempo que se conserva un paquete de exportación.
-pub const EXPORT_RETENTION_DAYS: i64 = 7;
+pub const EXPORT_RETENTION_DAYS: i64 = 2;
 /// Espera antes de reintentar una supresión con citas o reembolsos pendientes.
 const BLOCKED_RETRY_SECS: u32 = 3_600;
 const MAX_SUMMARY_CHARS: usize = 2_000;
@@ -102,12 +103,16 @@ pub struct RetentionPass {
     pub drafts: u64,
     pub sessions: u64,
     pub exports: u64,
+    /// Contactos de invitados con más de 12 meses.
+    pub contacts: u64,
+    /// Filas técnicas vencidas (sesiones, enlaces, trabajos y avisos).
+    pub technical: u64,
     pub failed: u64,
 }
 
 impl RetentionPass {
     fn total(&self) -> u64 {
-        self.attachments + self.notes + self.drafts + self.sessions + self.exports
+        self.attachments + self.notes + self.drafts + self.sessions + self.exports + self.contacts
     }
 }
 
@@ -458,6 +463,10 @@ where
     }
 
     fn package(&self, record: &RequestRecord) -> Result<Download, AppError> {
+        // La clave se anota antes de subir el archivo: solo sirve una vez terminado.
+        if record.status != ArsopStatus::Completed {
+            return Err(AppError::NotFound);
+        }
         let key = record.export_key.as_ref().ok_or(AppError::NotFound)?;
         Ok(Download {
             url: self
@@ -565,11 +574,12 @@ where
     pub async fn tenant_requests(
         &self,
         principal: &Principal,
+        after: Option<Uuid>,
     ) -> Result<Vec<RequestRecord>, AppError> {
         let (_, mut tx) = self
             .member_tx(principal, Permission::PrivacyArsopManage)
             .await?;
-        tx.requests().await
+        tx.requests_page(after).await
     }
 
     pub async fn tenant_create_request(
@@ -717,6 +727,9 @@ where
             tx.audit(&executed).await?;
             tx.commit().await?;
         } else if record.request_type == ArsopRequestType::Suppression {
+            tx.audit(&executed).await?;
+            // Antes de pedir otra conexión.
+            tx.commit().await?;
             let subject = match (record.account_id, record.booking_id) {
                 (Some(account), _) => Subject::Customer(
                     self.store
@@ -727,8 +740,6 @@ where
                 (None, Some(booking)) => Subject::Booking(booking),
                 (None, None) => return Err(AppError::NotFound),
             };
-            tx.audit(&executed).await?;
-            tx.commit().await?;
             if let Outcome::Blocked = self
                 .suppress_in_tenant(staff.tenant_id, subject, Some(id))
                 .await?
@@ -792,7 +803,7 @@ where
     // ── Supresión ───────────────────────────────────────────────────────────
 
     /// Alcance de un local: borra archivos, nulifica PII y destruye las DEK del titular ahí.
-    /// Los archivos se borran dentro de la transacción: si algo falla, se reintenta entero.
+    /// El borrado de archivos se encola en la misma transacción y se ejecuta al confirmarla.
     async fn suppress_in_tenant(
         &self,
         tenant: TenantId,
@@ -810,11 +821,13 @@ where
             return Ok(Outcome::Blocked);
         }
         for attachment in tx.subject_attachments(subject).await? {
-            self.storage.delete(&attachment.storage_key).await?;
-            self.storage.delete(&upload_key(attachment.id)).await?;
+            tx.enqueue_deletion(Some(tenant), &attachment.storage_key)
+                .await?;
+            tx.enqueue_deletion(Some(tenant), &upload_key(attachment.id))
+                .await?;
         }
         for (id, key) in tx.subject_exports(subject).await? {
-            self.storage.delete(&key).await?;
+            tx.enqueue_deletion(Some(tenant), &key).await?;
             tx.clear_export(id).await?;
         }
         let retained = tx.has_legal_records(subject).await?;
@@ -830,7 +843,34 @@ where
         ))
         .await?;
         tx.commit().await?;
+        self.delete_files(Some(tenant)).await?;
         Ok(Outcome::Done)
+    }
+
+    /// Ejecuta los borrados de archivos encolados. Uno que falla se reintenta después.
+    async fn delete_files(&self, tenant: Option<TenantId>) -> Result<JobsPass, AppError> {
+        let worker = format!("files-{}", Uuid::new_v4());
+        let mut pass = JobsPass::default();
+        loop {
+            let mut tx = self.store.begin(worker_context(tenant)).await?;
+            let Some((job, key)) = tx.claim_deletion(&worker).await? else {
+                return Ok(pass);
+            };
+            tx.commit().await?;
+            let deleted = self.storage.delete(&key).await;
+            let mut tx = self.store.begin(worker_context(tenant)).await?;
+            match deleted {
+                Ok(()) => {
+                    tx.finish_job(job, &worker).await?;
+                    pass.done += 1;
+                }
+                Err(error) => {
+                    tx.fail_job(job, &worker, &error.0).await?;
+                    pass.failed += 1;
+                }
+            }
+            tx.commit().await?;
+        }
     }
 
     async fn is_blocked_in(&self, tenant: TenantId, subject: Subject) -> Result<bool, AppError> {
@@ -900,11 +940,12 @@ where
             if other.account_id == Some(account)
                 && let Some(key) = &other.export_key
             {
-                self.storage.delete(key).await?;
+                tx.enqueue_deletion(None, key).await?;
                 tx.clear_export(other.id).await?;
             }
         }
         tx.commit().await?;
+        self.delete_files(None).await?;
         let mut tx = self.store.begin(own).await?;
         tx.erase_account(account).await?;
         tx.audit(&system_entry(
@@ -1021,6 +1062,8 @@ where
                     .consents()
                     .await?
                     .iter()
+                    // Un local no recibe lo que el titular consintió en otro.
+                    .filter(|c| record.tenant_id.is_none() || c.tenant_id == record.tenant_id)
                     .map(|c| {
                         json!({
                             "purpose": c.purpose.as_str(), "granted": c.granted,
@@ -1033,6 +1076,7 @@ where
                     Some(tenant) => vec![tenant],
                     None => tx.customer_tenants().await?,
                 };
+                drop(tx);
                 (tenants, Subject::Customer(customer))
             }
             None => (
@@ -1045,7 +1089,19 @@ where
             sections.push(self.tenant_package(tenant, subject).await?);
         }
         package["tenants"] = Value::Array(sections);
-        let key = format!("exports/{}/{}", record.id, Uuid::new_v4());
+        // Determinista y anotada antes de subir: un reintento la sobrescribe y nada queda huérfano.
+        let key = format!("exports/{}", record.id);
+        let mut tx = self.store.begin(worker_context(record.tenant_id)).await?;
+        tx.update_request(
+            record.id,
+            &RequestUpdate {
+                status: ArsopStatus::InProgress,
+                summary: None,
+                export_key: Some(key.clone()),
+            },
+        )
+        .await?;
+        tx.commit().await?;
         self.storage
             .put(&key, "application/json", package.to_string().into_bytes())
             .await?;
@@ -1115,6 +1171,9 @@ where
         );
         let mut pass = JobsPass::default();
         for tenant in scopes {
+            let files = self.delete_files(tenant).await?;
+            pass.done += files.done;
+            pass.failed += files.failed;
             for kind in [JOB_PRIVACY_EXPORT, JOB_PRIVACY_SUPPRESS] {
                 loop {
                     let mut tx = self.store.begin(worker_context(tenant)).await?;
@@ -1126,11 +1185,11 @@ where
                     let mut tx = self.store.begin(worker_context(tenant)).await?;
                     match outcome {
                         Ok(Outcome::Done) => {
-                            tx.finish_job(job.id).await?;
+                            tx.finish_job(job.id, &worker).await?;
                             pass.done += 1;
                         }
                         Ok(Outcome::Blocked) => {
-                            tx.postpone_job(job.id, BLOCKED_RETRY_SECS).await?;
+                            tx.postpone_job(job.id, &worker, BLOCKED_RETRY_SECS).await?;
                             pass.blocked += 1;
                         }
                         Err(error) => {
@@ -1139,7 +1198,7 @@ where
                                 AppError::Infra(infra) => infra.0.clone(),
                                 _ => "rejected".to_owned(),
                             };
-                            tx.fail_job(job.id, &code).await?;
+                            tx.fail_job(job.id, &worker, &code).await?;
                             pass.failed += 1;
                         }
                     }
@@ -1217,14 +1276,14 @@ where
         let mut done = RetentionPass::default();
 
         for id in tx.recent_uploads().await? {
-            self.storage.delete(&upload_key(id)).await?;
+            tx.enqueue_deletion(Some(tenant), &upload_key(id)).await?;
         }
         let due = tx
             .attachments_due(cutoff(DataCategory::ReferenceAttachments)?)
             .await?;
         for (id, key) in &due {
-            self.storage.delete(key).await?;
-            self.storage.delete(&upload_key(*id)).await?;
+            tx.enqueue_deletion(Some(tenant), key).await?;
+            tx.enqueue_deletion(Some(tenant), &upload_key(*id)).await?;
         }
         let ids: Vec<Uuid> = due.iter().map(|(id, _)| *id).collect();
         tx.mark_attachments_deleted(&ids).await?;
@@ -1236,10 +1295,26 @@ where
             for booking in tx.expired_drafts(before).await? {
                 let subject = Subject::Booking(booking);
                 for attachment in tx.subject_attachments(subject).await? {
-                    self.storage.delete(&attachment.storage_key).await?;
+                    tx.enqueue_deletion(Some(tenant), &attachment.storage_key)
+                        .await?;
                 }
                 tx.erase_subject(subject, false).await?;
                 done.drafts += 1;
+            }
+        }
+        if let Some(before) = cutoff(DataCategory::GuestContacts)? {
+            for booking in tx.stale_guest_contacts(before).await? {
+                let subject = Subject::Booking(booking);
+                // Un reembolso sin resolver necesita a quién devolverle.
+                if tx.has_obligations(subject).await? {
+                    continue;
+                }
+                for attachment in tx.subject_attachments(subject).await? {
+                    tx.enqueue_deletion(Some(tenant), &attachment.storage_key)
+                        .await?;
+                }
+                tx.erase_subject(subject, true).await?;
+                done.contacts += 1;
             }
         }
         if let Some(before) = cutoff(DataCategory::WhatsappSessions)? {
@@ -1249,7 +1324,7 @@ where
             .expired_exports(days_before(now, EXPORT_RETENTION_DAYS)?)
             .await?
         {
-            self.storage.delete(&key).await?;
+            tx.enqueue_deletion(Some(tenant), &key).await?;
             tx.clear_export(request).await?;
             done.exports += 1;
         }
@@ -1258,9 +1333,12 @@ where
             let entry = metadata(entry, "attachments", done.attachments)?;
             let entry = metadata(entry, "notes", done.notes)?;
             let entry = metadata(entry, "drafts", done.drafts)?;
+            let entry = metadata(entry, "contacts", done.contacts)?;
             tx.audit(&entry).await?;
         }
         tx.commit().await?;
+        self.delete_files(Some(tenant)).await?;
+        pass.contacts += done.contacts;
         pass.attachments += done.attachments;
         pass.notes += done.notes;
         pass.drafts += done.drafts;
@@ -1283,11 +1361,14 @@ where
             .expired_exports(days_before(now, EXPORT_RETENTION_DAYS)?)
             .await?
         {
-            self.storage.delete(&key).await?;
+            tx.enqueue_deletion(None, &key).await?;
             tx.clear_export(request).await?;
             pass.exports += 1;
         }
-        tx.commit().await
+        pass.technical += tx.purge_technical().await?;
+        tx.commit().await?;
+        self.delete_files(None).await?;
+        Ok(())
     }
 
     /// Pasada diaria. Un local con error no frena a los demás.
@@ -1317,11 +1398,15 @@ where
         })
     }
 
-    pub async fn customers(&self, principal: &Principal) -> Result<Vec<CustomerCard>, AppError> {
+    pub async fn customers(
+        &self,
+        principal: &Principal,
+        after: Option<Uuid>,
+    ) -> Result<Vec<CustomerCard>, AppError> {
         let (_, mut tx) = self
             .member_tx(principal, Permission::CustomerCrmRead)
             .await?;
-        tx.crm_customers()
+        tx.crm_customers(Some(CustomerPage { after }))
             .await?
             .into_iter()
             .map(|c| self.card(c))
@@ -1337,7 +1422,7 @@ where
             .member_tx(principal, Permission::CustomerCrmExport)
             .await?;
         let cards = tx
-            .crm_customers()
+            .crm_customers(None)
             .await?
             .into_iter()
             .map(|c| self.card(c))

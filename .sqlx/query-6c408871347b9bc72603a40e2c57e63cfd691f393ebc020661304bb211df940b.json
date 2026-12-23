@@ -1,0 +1,125 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, payment_id, booking_id, amount_clp, reason, status, provider_refund_id,\n                      notes, created_at AS \"created_at: jiff_sqlx::Timestamp\"\n                 FROM refund_records\n                WHERE tenant_id = $1\n                  AND ($2::uuid IS NULL OR (created_at, id) <\n                       (SELECT p.created_at, p.id FROM refund_records p WHERE p.id = $2))\n                ORDER BY created_at DESC, id DESC LIMIT 500",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "refund_records",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "payment_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "refund_records",
+            "name": "payment_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "booking_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "refund_records",
+            "name": "booking_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "amount_clp",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "refund_records",
+            "name": "amount_clp"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refund_records",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refund_records",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "provider_refund_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refund_records",
+            "name": "provider_refund_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "notes",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refund_records",
+            "name": "notes"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "created_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "refund_records",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "6c408871347b9bc72603a40e2c57e63cfd691f393ebc020661304bb211df940b"
+}

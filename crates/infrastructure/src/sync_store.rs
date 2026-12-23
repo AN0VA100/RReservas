@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::{
     app_error, audit,
-    booking_store::{parse, scope_of_key},
+    booking_store::{corrupt, parse, scope_of_key},
     db::{Scope, ScopedTx},
     outbox_store::{insert_once, worker_tx},
 };
@@ -56,7 +56,8 @@ async fn states_of(conn: &mut PgConnection, tenant: Uuid) -> Result<Vec<SyncStat
         r#"SELECT id, resource_id, external_calendar_id, sync_token, watch_channel_id,
                   watch_resource_id,
                   watch_expires_at AS "watch_expires_at: jiff_sqlx::Timestamp",
-                  last_synced_at AS "last_synced_at: jiff_sqlx::Timestamp"
+                  last_synced_at AS "last_synced_at: jiff_sqlx::Timestamp",
+                  full_synced_at AS "full_synced_at: jiff_sqlx::Timestamp"
              FROM calendar_sync_states WHERE tenant_id = $1 ORDER BY id"#,
         tenant,
     )
@@ -73,32 +74,41 @@ async fn states_of(conn: &mut PgConnection, tenant: Uuid) -> Result<Vec<SyncStat
         watch_resource_id: r.watch_resource_id,
         watch_expires_at: r.watch_expires_at.map(jiff_sqlx::Timestamp::to_jiff),
         last_synced_at: r.last_synced_at.map(jiff_sqlx::Timestamp::to_jiff),
+        full_synced_at: r.full_synced_at.map(jiff_sqlx::Timestamp::to_jiff),
     })
     .collect())
 }
 
-/// Citas confirmadas que el bloque externo pisa.
+/// Citas confirmadas que pisa cada bloque externo: posición del bloque y reserva.
 async fn conflicts_of(
     conn: &mut PgConnection,
     tenant: Uuid,
     resource: Option<Uuid>,
-    block: &BusyEvent,
-) -> Result<Vec<Uuid>, AppError> {
-    sqlx::query_scalar!(
-        "SELECT DISTINCT b.id FROM booking_allocations a
-           JOIN bookings b ON b.tenant_id = a.tenant_id AND b.id = a.booking_id
-          WHERE a.tenant_id = $1 AND a.holds_slot AND b.status IN ('confirmed', 'checked_in')
-            AND a.blocked_range && tstzrange($2, $3)
-            AND ($4::uuid IS NULL OR a.resource_id = $4)
-          ORDER BY b.id",
+    from: &[jiff_sqlx::Timestamp],
+    to: &[jiff_sqlx::Timestamp],
+) -> Result<Vec<(usize, Uuid)>, AppError> {
+    sqlx::query!(
+        r#"SELECT DISTINCT e.n AS "n!", b.id
+             FROM unnest($2::timestamptz[], $3::timestamptz[]) WITH ORDINALITY AS e(s, f, n)
+             JOIN booking_allocations a ON a.blocked_range && tstzrange(e.s, e.f)
+             JOIN bookings b ON b.tenant_id = a.tenant_id AND b.id = a.booking_id
+            WHERE a.tenant_id = $1 AND a.holds_slot AND b.status IN ('confirmed', 'checked_in')
+              AND ($4::uuid IS NULL OR a.resource_id = $4)
+            ORDER BY 1, b.id"#,
         tenant,
-        block.range.start().to_sqlx() as _,
-        block.range.end().to_sqlx() as _,
+        from as _,
+        to as _,
         resource,
     )
     .fetch_all(conn)
     .await
-    .map_err(app_error)
+    .map_err(app_error)?
+    .into_iter()
+    .map(|r| {
+        let position = usize::try_from(r.n - 1).map_err(|_| corrupt("position"))?;
+        Ok((position, r.id))
+    })
+    .collect()
 }
 
 impl SyncStore for PgSyncStore {
@@ -122,7 +132,7 @@ impl SyncStore for PgSyncStore {
                 id: r.id,
                 key: WrappedKey {
                     id: EncryptionKeyId::from_uuid(r.key_id),
-                    scope: scope_of_key(r.scope_type.as_deref())?,
+                    scope: scope_of_key(Some(r.scope_type.as_str()))?,
                     scope_id: r.scope_id,
                     kek_version: r.kek_version,
                     algorithm: r.algorithm,
@@ -276,12 +286,14 @@ impl SyncStore for PgSyncStore {
         let mut tx = worker_tx(&self.pool, tenant).await?;
         // Primero: bloquea el calendario y descarta el resultado si otro ya avanzó.
         let advanced = sqlx::query!(
-            "UPDATE calendar_sync_states SET sync_token = $3, last_synced_at = now()
+            "UPDATE calendar_sync_states SET sync_token = $3, last_synced_at = now(),
+                    full_synced_at = CASE WHEN $5 THEN now() ELSE full_synced_at END
               WHERE tenant_id = $1 AND id = $2 AND sync_token IS NOT DISTINCT FROM $4",
             tenant_uuid,
             state.id,
             changes.sync_token,
             state.sync_token,
+            changes.full,
         )
         .execute(&mut *tx)
         .await
@@ -311,26 +323,46 @@ impl SyncStore for PgSyncStore {
             .map_err(app_error)?;
         }
         let mut raised = 0;
-        for block in &changes.busy {
-            sqlx::query!(
-                "INSERT INTO external_busy_blocks (id, tenant_id, sync_state_id, resource_id,
-                     external_event_id, busy_range)
-                 VALUES ($1, $2, $3, $4, $5, tstzrange($6, $7))
-                 ON CONFLICT (tenant_id, sync_state_id, external_event_id) DO UPDATE SET
-                     busy_range = excluded.busy_range, resource_id = excluded.resource_id,
-                     updated_at = now()",
-                Uuid::new_v4(),
-                tenant_uuid,
-                state.id,
-                resource,
-                block.event_id,
-                block.range.start().to_sqlx() as _,
-                block.range.end().to_sqlx() as _,
-            )
-            .execute(&mut *tx)
-            .await
-            .map_err(app_error)?;
-            for booking in conflicts_of(&mut tx, tenant_uuid, resource, block).await? {
+        let from: Vec<_> = changes
+            .busy
+            .iter()
+            .map(|b| b.range.start().to_sqlx())
+            .collect();
+        let to: Vec<_> = changes
+            .busy
+            .iter()
+            .map(|b| b.range.end().to_sqlx())
+            .collect();
+        let events: Vec<String> = changes.busy.iter().map(|b| b.event_id.clone()).collect();
+        // `DISTINCT ON`: una misma respuesta puede traer dos veces un evento; vale la última.
+        sqlx::query!(
+            "INSERT INTO external_busy_blocks (id, tenant_id, sync_state_id, resource_id,
+                 external_event_id, busy_range)
+             SELECT gen_random_uuid(), $1, $2, $3, e.id, tstzrange(e.s, e.f)
+               FROM (SELECT DISTINCT ON (id) id, s, f
+                       FROM unnest($4::text[], $5::timestamptz[], $6::timestamptz[])
+                            WITH ORDINALITY AS u(id, s, f, n)
+                      ORDER BY id, n DESC) e
+             ON CONFLICT (tenant_id, sync_state_id, external_event_id) DO UPDATE SET
+                 busy_range = excluded.busy_range, resource_id = excluded.resource_id,
+                 updated_at = now()",
+            tenant_uuid,
+            state.id,
+            resource,
+            &events,
+            &from as _,
+            &to as _,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(app_error)?;
+        let conflicts = conflicts_of(&mut tx, tenant_uuid, resource, &from, &to).await?;
+        for (position, booking) in conflicts {
+            let block = changes
+                .busy
+                .get(position)
+                .ok_or_else(|| corrupt("position"))?;
+            {
                 let key = format!(
                     "{JOB_CALENDAR_CONFLICT}:{booking}:{}:{}:{}:{}",
                     state.id,

@@ -307,6 +307,24 @@ impl PaymentProvider for TransbankWebpayPlus {
         })
     }
 
+    fn commit_captures(&self) -> bool {
+        true
+    }
+
+    async fn status(
+        &self,
+        account: &GatewayAccount,
+        external_payment_id: &str,
+    ) -> Result<Option<VerifiedPayment>, InfraError> {
+        if !valid_token(external_payment_id) {
+            return Ok(None);
+        }
+        match self.transaction(account, external_payment_id).await? {
+            Some(found) => verified(external_payment_id, &found),
+            None => Ok(None),
+        }
+    }
+
     async fn commit_or_verify(
         &self,
         account: &GatewayAccount,

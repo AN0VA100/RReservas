@@ -1,0 +1,124 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, resource_id, external_calendar_id, sync_token, watch_channel_id,\n                  watch_resource_id,\n                  watch_expires_at AS \"watch_expires_at: jiff_sqlx::Timestamp\",\n                  last_synced_at AS \"last_synced_at: jiff_sqlx::Timestamp\",\n                  full_synced_at AS \"full_synced_at: jiff_sqlx::Timestamp\"\n             FROM calendar_sync_states WHERE tenant_id = $1 ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "calendar_sync_states",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "resource_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "calendar_sync_states",
+            "name": "resource_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "external_calendar_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendar_sync_states",
+            "name": "external_calendar_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "sync_token",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendar_sync_states",
+            "name": "sync_token"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "watch_channel_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendar_sync_states",
+            "name": "watch_channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "watch_resource_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "calendar_sync_states",
+            "name": "watch_resource_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "watch_expires_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "calendar_sync_states",
+            "name": "watch_expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "last_synced_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "calendar_sync_states",
+            "name": "last_synced_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "full_synced_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "calendar_sync_states",
+            "name": "full_synced_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "4c8e6bfb364d23ebe875502d5005d6febf9781f01d637fd5837ca6df3f489640"
+}

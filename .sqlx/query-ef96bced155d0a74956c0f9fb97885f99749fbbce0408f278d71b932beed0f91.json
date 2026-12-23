@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE whatsapp_inbound_events SET processed_at = now() WHERE wamid = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ef96bced155d0a74956c0f9fb97885f99749fbbce0408f278d71b932beed0f91"
+}

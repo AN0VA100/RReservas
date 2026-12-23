@@ -6,7 +6,7 @@ use application::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     routing::{get, post},
 };
 use domain::RefundId;
@@ -21,6 +21,7 @@ use crate::{
         RequirePermission,
         permission::{PaymentRead, RefundMarkProcessed},
     },
+    routes::dto::Page,
 };
 
 pub fn router() -> Router<SharedState> {
@@ -102,24 +103,32 @@ pub struct ProcessedBody {
 }
 
 #[utoipa::path(get, path = "/api/v1/admin/tenants/{tid}/payments",
-    params(("tid" = Uuid, Path)), security(("bearer" = [])),
+    params(("tid" = Uuid, Path), Page), security(("bearer" = [])),
     responses((status = 200, body = Vec<PaymentView>), (status = 403, body = ErrorBody)))]
 pub async fn payments(
     access: RequirePermission<PaymentRead>,
     State(state): State<SharedState>,
+    Query(page): Query<Page>,
 ) -> Result<Json<Vec<PaymentView>>, ApiError> {
-    let found = state.payments.list_payments(&access.principal).await?;
+    let found = state
+        .payments
+        .list_payments(&access.principal, page.after)
+        .await?;
     Ok(Json(found.into_iter().map(Into::into).collect()))
 }
 
 #[utoipa::path(get, path = "/api/v1/admin/tenants/{tid}/refunds",
-    params(("tid" = Uuid, Path)), security(("bearer" = [])),
+    params(("tid" = Uuid, Path), Page), security(("bearer" = [])),
     responses((status = 200, body = Vec<RefundItem>), (status = 403, body = ErrorBody)))]
 pub async fn refunds(
     access: RequirePermission<PaymentRead>,
     State(state): State<SharedState>,
+    Query(page): Query<Page>,
 ) -> Result<Json<Vec<RefundItem>>, ApiError> {
-    let found = state.payments.list_refunds(&access.principal).await?;
+    let found = state
+        .payments
+        .list_refunds(&access.principal, page.after)
+        .await?;
     Ok(Json(found.into_iter().map(Into::into).collect()))
 }
 

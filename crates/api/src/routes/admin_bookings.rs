@@ -1,6 +1,9 @@
 //! `/api/v1/admin/tenants/{tid}/bookings` y `/reschedule-requests`.
 
-use application::reschedule::Proposal;
+use application::{
+    booking_ports::{AllocationView, BookingRecord},
+    reschedule::Proposal,
+};
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -11,6 +14,7 @@ use domain::{BookingId, RescheduleRequestId, ResourceId};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::{
     SharedState,
@@ -22,7 +26,7 @@ use crate::{
             BookingSensitiveRead, RescheduleApprove,
         },
     },
-    routes::dto::{BookingView, RescheduleView, instant, range},
+    routes::dto::{BookingView, Page, RescheduleView, instant, range},
 };
 
 pub fn router() -> Router<SharedState> {
@@ -61,8 +65,10 @@ pub fn reschedules() -> Router<SharedState> {
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct Window {
-    from: String,
-    to: String,
+    pub(super) from: String,
+    pub(super) to: String,
+    /// Última reserva recibida: entrega las siguientes, de a 500.
+    pub(super) after: Option<Uuid>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -80,9 +86,34 @@ pub struct BookingDetail {
     allocations: Vec<AllocationItem>,
 }
 
+impl From<(BookingRecord, Vec<AllocationView>)> for BookingDetail {
+    fn from((booking, allocations): (BookingRecord, Vec<AllocationView>)) -> Self {
+        Self {
+            booking: booking.into(),
+            allocations: allocations
+                .into_iter()
+                .map(|a| AllocationItem {
+                    resource_id: a.resource_id.as_uuid(),
+                    holds_start_at: a.blocked.start().to_string(),
+                    holds_end_at: a.blocked.end().to_string(),
+                    released_reason: a.released_reason,
+                })
+                .collect(),
+        }
+    }
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct NotesResponse {
     notes: Vec<String>,
+}
+
+impl NotesResponse {
+    pub(super) fn new(notes: &[Zeroizing<String>]) -> Self {
+        Self {
+            notes: notes.iter().map(|n| n.to_string()).collect(),
+        }
+    }
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -106,7 +137,11 @@ pub async fn list(
 ) -> Result<Json<Vec<BookingView>>, ApiError> {
     let found = state
         .bookings
-        .list(&access.principal, range(&window.from, &window.to)?)
+        .list(
+            &access.principal,
+            range(&window.from, &window.to)?,
+            window.after.map(BookingId::from_uuid),
+        )
         .await?;
     Ok(Json(found.into_iter().map(Into::into).collect()))
 }
@@ -119,22 +154,11 @@ pub async fn detail(
     State(state): State<SharedState>,
     Path(path): Path<(Uuid, Uuid)>,
 ) -> Result<Json<BookingDetail>, ApiError> {
-    let (booking, allocations) = state
+    let found = state
         .bookings
         .get(&access.principal, BookingId::from_uuid(path.1))
         .await?;
-    Ok(Json(BookingDetail {
-        booking: booking.into(),
-        allocations: allocations
-            .into_iter()
-            .map(|a| AllocationItem {
-                resource_id: a.resource_id.as_uuid(),
-                holds_start_at: a.blocked.start().to_string(),
-                holds_end_at: a.blocked.end().to_string(),
-                released_reason: a.released_reason,
-            })
-            .collect(),
-    }))
+    Ok(Json(found.into()))
 }
 
 macro_rules! booking_action {
@@ -221,9 +245,7 @@ pub async fn sensitive_notes(
         .await?;
     Ok((
         [(axum::http::header::CACHE_CONTROL, "no-store")],
-        Json(NotesResponse {
-            notes: notes.iter().map(|n| n.to_string()).collect(),
-        }),
+        Json(NotesResponse::new(&notes)),
     ))
 }
 
@@ -255,13 +277,17 @@ pub async fn reschedule(
 }
 
 #[utoipa::path(get, path = "/api/v1/admin/tenants/{tid}/reschedule-requests",
-    params(("tid" = Uuid, Path)), security(("bearer" = [])),
+    params(("tid" = Uuid, Path), Page), security(("bearer" = [])),
     responses((status = 200, body = Vec<RescheduleView>), (status = 403, body = ErrorBody)))]
 pub async fn pending_requests(
     access: RequirePermission<RescheduleApprove>,
     State(state): State<SharedState>,
+    Query(page): Query<Page>,
 ) -> Result<Json<Vec<RescheduleView>>, ApiError> {
-    let found = state.reschedules.pending(&access.principal).await?;
+    let found = state
+        .reschedules
+        .pending(&access.principal, page.after)
+        .await?;
     Ok(Json(found.into_iter().map(Into::into).collect()))
 }
 

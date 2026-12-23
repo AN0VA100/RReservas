@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO outbox_jobs (id, tenant_id, job_type, dedupe_key, payload, status, run_at)\n         VALUES ($1, $2, $3, $4, $5, 'pending', COALESCE($6, now()))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bf287eec078e82d51728eefbc887d6ee58c97b24ffa238f4d777dfda9b25e60d"
+}

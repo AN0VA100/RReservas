@@ -23,11 +23,11 @@ use crate::{
     AppError, InfraError,
     audit::{AuditEntry, AuditMetadata},
     booking_ports::*,
-    ports::{Principal, StaffContext, Toolkit, WrappedKey},
+    ports::{LiveGrant, Principal, StaffContext, Toolkit, WrappedKey},
 };
 
 /// Días que abarca como máximo una consulta de disponibilidad.
-pub const MAX_AVAILABILITY_DAYS: i32 = 31;
+pub const MAX_AVAILABILITY_DAYS: i32 = 16;
 const MAX_NOTES_CHARS: usize = 2_000;
 /// Reservas sin pagar o sin aprobar que un número de WhatsApp puede tener en un local.
 pub const MAX_UNPAID_WHATSAPP: u32 = 2;
@@ -36,11 +36,22 @@ pub const JOB_BOOKING_CREATED: &str = "booking.created";
 pub const JOB_BOOKING_APPROVED: &str = "booking.approved";
 pub const JOB_BOOKING_REJECTED: &str = "booking.rejected";
 
+/// Versión de los textos provisionales. Cambia cada vez que cambia uno de ellos.
+pub const DRAFT_VERSION: &str = "borrador-2";
+
 /// Texto legal vigente; se guarda su versión y SHA-256 con cada aceptación.
 #[derive(Debug, Clone)]
 pub struct LegalDocument {
     pub version: String,
     pub text: String,
+}
+
+impl LegalDocument {
+    /// Sin revisión legal: no sirve en producción.
+    #[must_use]
+    pub fn is_draft(&self) -> bool {
+        self.version.to_lowercase().starts_with("borrador")
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -58,12 +69,15 @@ impl Default for LegalDocuments {
     /// Borradores: los textos definitivos requieren asesoría legal (SPEC, nota legal).
     fn default() -> Self {
         let draft = |text: &str| LegalDocument {
-            version: "borrador-1".to_owned(),
+            version: DRAFT_VERSION.to_owned(),
             text: text.to_owned(),
         };
         Self {
             payment_non_refundable: draft(
-                "Entiendo que el pago no se devuelve si cancelo o no asisto a mi hora.",
+                "Entiendo que el pago no se devuelve si cancelo o no asisto a mi hora. Al reservar \
+                 para una fecha y hora determinadas, acepto que se excluye el derecho a retracto \
+                 del artículo 3 bis de la Ley N° 19.496. Si el local anula la hora, puedo pedir \
+                 la devolución o reagendar.",
             ),
             age_18_plus: draft("Declaro que tengo 18 años o más."),
             sensitive_data_processing: draft(
@@ -388,7 +402,7 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
             .map_err(|_| AppError::InvalidInput("rango de fechas"))?
             .get_days();
         if !(0..MAX_AVAILABILITY_DAYS).contains(&days) {
-            return Err(AppError::InvalidInput("rango de fechas: hasta 31 días"));
+            return Err(AppError::InvalidInput("rango de fechas: hasta 16 días"));
         }
         let tenant = self
             .store
@@ -623,7 +637,10 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
 
         let status = BookingStatus::initial(service.requires_approval);
         let hold_expires_at = match status.holds_slot() {
-            true => Some(shift(now, i64::from(settings.hold_minutes) * 60)?),
+            // Nunca más allá de la propia hora.
+            true => {
+                Some(shift(now, i64::from(settings.hold_minutes) * 60)?.min(slot.service.start()))
+            }
             false => None,
         };
         let secret = self.tools.random_secret()?;
@@ -740,6 +757,20 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
         self.record_consents(&mut tx, id, &key, customer, &request, &quote)
             .await?;
         tx.enqueue(tenant, JOB_BOOKING_CREATED, row).await?;
+        tx.audit(&AuditEntry {
+            tenant_id: Some(tenant),
+            actor_type: match customer {
+                Some(_) => ActorType::Account,
+                None => ActorType::Guest,
+            },
+            actor_id: customer.map(|c| c.account_id.as_uuid()),
+            break_glass_grant_id: None,
+            action: "booking.create",
+            resource_type: "booking",
+            resource_id: Some(row),
+            metadata: AuditMetadata::default(),
+        })
+        .await?;
         tx.commit().await?;
 
         Ok(BookingCreated {
@@ -859,9 +890,10 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
         &self,
         principal: &Principal,
         window: TimeRange,
+        after: Option<BookingId>,
     ) -> Result<Vec<BookingRecord>, AppError> {
         let (_, _, mut tx) = self.member_tx(principal).await?;
-        tx.bookings(window).await
+        tx.bookings(window, after).await
     }
 
     pub async fn get(
@@ -918,7 +950,9 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
             return Err(AccessError::Forbidden.into());
         }
         booking.status = status;
-        booking.hold_expires_at = Some(shift(now, i64::from(settings.approval_ttl_hours) * 3600)?);
+        booking.hold_expires_at = Some(
+            shift(now, i64::from(settings.approval_ttl_hours) * 3600)?.min(booking.service.start()),
+        );
         tx.update_booking(
             id,
             &BookingUpdate {
@@ -1045,14 +1079,7 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
             Permission::BookingSensitiveRead,
             &booking_target(&booking, &allocations),
         )?;
-        let mut notes = Vec::new();
-        for note in tx.sensitive_notes(id).await? {
-            let plain = self
-                .tools
-                .decrypt(&note.key, &note_context(note.id), &note.content_enc)?;
-            let text = std::str::from_utf8(&plain).map_err(|_| corrupt("note"))?;
-            notes.push(Zeroizing::new(text.to_owned()));
-        }
+        let notes = self.open_notes(&mut tx, id).await?;
         tx.audit(&member_entry(
             principal,
             staff.tenant_id,
@@ -1060,6 +1087,92 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
             "booking",
             id.as_uuid(),
         ))
+        .await?;
+        tx.commit().await?;
+        Ok(notes)
+    }
+
+    /// Revocar el consentimiento corta la lectura de inmediato.
+    async fn open_notes(
+        &self,
+        tx: &mut S::Tx,
+        id: BookingId,
+    ) -> Result<Vec<Zeroizing<String>>, AppError> {
+        let sealed = tx.sensitive_notes(id).await?;
+        if !sealed.is_empty()
+            && !tx
+                .has_booking_consent(id, PrivacyPurpose::SensitiveDataProcessing)
+                .await?
+        {
+            return Err(AppError::ConsentRevoked);
+        }
+        let mut notes = Vec::with_capacity(sealed.len());
+        for note in sealed {
+            let plain = self
+                .tools
+                .decrypt(&note.key, &note_context(note.id), &note.content_enc)?;
+            let text = std::str::from_utf8(&plain).map_err(|_| corrupt("note"))?;
+            notes.push(Zeroizing::new(text.to_owned()));
+        }
+        Ok(notes)
+    }
+
+    // ── Acceso excepcional de la plataforma ─────────────────────────────────
+
+    /// `grant` viene de `authorize_request`, que ya comprobó el permiso y auditó su uso. RLS
+    /// vuelve a exigir la concesión en cada fila.
+    async fn grant_tx(&self, admin: AccountId, grant: LiveGrant) -> Result<S::Tx, AppError> {
+        self.store
+            .begin(TxContext::BreakGlass {
+                account_id: admin,
+                tenant_id: grant.tenant_id,
+                grant_id: grant.id,
+            })
+            .await
+    }
+
+    pub async fn list_with_grant(
+        &self,
+        admin: AccountId,
+        grant: LiveGrant,
+        window: TimeRange,
+        after: Option<BookingId>,
+    ) -> Result<Vec<BookingRecord>, AppError> {
+        self.grant_tx(admin, grant)
+            .await?
+            .bookings(window, after)
+            .await
+    }
+
+    pub async fn get_with_grant(
+        &self,
+        admin: AccountId,
+        grant: LiveGrant,
+        id: BookingId,
+    ) -> Result<(BookingRecord, Vec<AllocationView>), AppError> {
+        let mut tx = self.grant_tx(admin, grant).await?;
+        let booking = tx.booking(id, false).await?.ok_or(AppError::NotFound)?;
+        Ok((booking, tx.allocations(id).await?))
+    }
+
+    pub async fn sensitive_notes_with_grant(
+        &self,
+        admin: AccountId,
+        grant: LiveGrant,
+        id: BookingId,
+    ) -> Result<Vec<Zeroizing<String>>, AppError> {
+        let mut tx = self.grant_tx(admin, grant).await?;
+        let notes = self.open_notes(&mut tx, id).await?;
+        tx.audit(&AuditEntry {
+            tenant_id: Some(grant.tenant_id),
+            actor_type: ActorType::PlatformAdmin,
+            actor_id: Some(admin.as_uuid()),
+            break_glass_grant_id: Some(grant.id),
+            action: "booking.sensitive_read",
+            resource_type: "booking",
+            resource_id: Some(id.as_uuid()),
+            metadata: AuditMetadata::default(),
+        })
         .await?;
         tx.commit().await?;
         Ok(notes)
@@ -1157,6 +1270,10 @@ fn validate(request: &BookingRequest, signed_in: bool) -> Result<Option<Guest>, 
     let phone = contact.phone.as_deref().map(PhoneE164::parse).transpose()?;
     if email.is_none() && phone.is_none() {
         return Err(AppError::InvalidInput("guest: correo o teléfono"));
+    }
+    // Fuera de WhatsApp el correo es la única confirmación escrita que recibe quien paga.
+    if email.is_none() && request.channel != Channel::Whatsapp {
+        return Err(AppError::InvalidInput("guest.email"));
     }
     Ok(Some(Guest {
         name: name.to_owned(),

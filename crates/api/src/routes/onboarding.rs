@@ -72,6 +72,7 @@ pub async fn create_tenant(
     _mfa: RequireMfa,
     Body(body): Body<NewTenantBody>,
 ) -> Result<(StatusCode, Json<IdResponse>), ApiError> {
+    state.auth.require_verified_email(&auth.0).await?;
     let id = state
         .onboarding
         .create_tenant(

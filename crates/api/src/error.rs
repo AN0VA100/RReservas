@@ -37,6 +37,8 @@ fn parts(error: &AppError) -> (StatusCode, &'static str) {
     use StatusCode as S;
     match error {
         AppError::InvalidCredentials => (S::UNAUTHORIZED, "invalid_credentials"),
+        AppError::ConsentRevoked => (S::FORBIDDEN, "consent_revoked"),
+        AppError::EmailNotVerified => (S::FORBIDDEN, "email_not_verified"),
         AppError::InvalidSession => (S::UNAUTHORIZED, "invalid_session"),
         AppError::TooManyAttempts => (S::TOO_MANY_REQUESTS, "too_many_attempts"),
         AppError::InvalidSignature => (S::UNAUTHORIZED, "invalid_signature"),

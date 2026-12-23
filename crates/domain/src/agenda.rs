@@ -1,5 +1,7 @@
 //! Planificación pura de recursos (SPEC §6.3): qué está libre y qué recursos toma una cita.
 
+use std::collections::BTreeMap;
+
 use jiff::{civil::Date, tz::TimeZone};
 
 use crate::{
@@ -230,22 +232,27 @@ impl Agenda {
         requirements: &[Requirement],
         preferred: &[ResourceId],
     ) -> Result<Vec<Slot>, DomainError> {
-        let mut candidates = Vec::new();
+        // La oferta de cada recurso se calcula una vez, no una por cada bloque candidato.
+        let mut offers: BTreeMap<_, (Slot, Vec<ResourceId>)> = BTreeMap::new();
         for resource in self.resources.iter().filter(|r| r.active) {
-            candidates.extend(self.offered(tz, date, resource.id, timing)?);
-        }
-        candidates.sort_by_key(|s| (s.service.start(), s.service.end()));
-        candidates.dedup();
-        let mut open = Vec::new();
-        for slot in candidates {
-            if self
-                .assign_slot(tz, timing, slot, requirements, preferred, &[])?
-                .is_some()
-            {
-                open.push(slot);
+            for slot in self.offered(tz, date, resource.id, timing)? {
+                offers
+                    .entry((slot.service.start(), slot.service.end()))
+                    .or_insert_with(|| (slot, Vec::new()))
+                    .1
+                    .push(resource.id);
             }
         }
-        Ok(open)
+        Ok(offers
+            .into_values()
+            .filter(|(slot, offering)| {
+                self.assign(requirements, preferred, &[], |resource, seats| {
+                    offering.contains(&resource.id) && self.is_free(resource, slot.blocked, seats)
+                })
+                .is_some()
+            })
+            .map(|(slot, _)| slot)
+            .collect())
     }
 
     /// Los recursos indicados cubren exactamente los requisitos (sin mirar disponibilidad).

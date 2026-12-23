@@ -14,6 +14,7 @@ pub mod expiry;
 pub mod notifications;
 pub mod onboarding;
 pub mod outbox;
+pub mod oversight;
 pub mod payment_ports;
 pub mod payments;
 pub mod ports;

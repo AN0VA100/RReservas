@@ -11,6 +11,10 @@ pub enum AppError {
     /// Mensaje genérico a propósito: no revela si la cuenta existe.
     #[error("credenciales inválidas")]
     InvalidCredentials,
+    #[error("el titular revocó su consentimiento")]
+    ConsentRevoked,
+    #[error("confirma tu correo antes de continuar")]
+    EmailNotVerified,
     #[error("sesión inválida o expirada")]
     InvalidSession,
     #[error("demasiados intentos; espera unos minutos")]

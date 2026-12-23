@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outbox_jobs\n                SET status = CASE WHEN attempts >= max_attempts THEN 'dead_letter'\n                                  ELSE 'pending' END,\n                    run_at = now() + make_interval(mins => LEAST(attempts * attempts, 360)),\n                    locked_at = NULL, locked_by = NULL, last_error = $2, updated_at = now()\n              WHERE id = $1 AND locked_by = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "89ff710fb53333a588e22d893426b148df683504e4e0ad25e655965db1d51b70"
+}

@@ -1,9 +1,55 @@
 //! Binario HTTP y workers en segundo plano.
 
-use std::{net::SocketAddr, process::ExitCode};
+use std::{net::SocketAddr, process::ExitCode, time::Duration};
 
-use api::{Zones, config::Config, router, storage_server, workers};
+use api::{
+    Zones,
+    config::Config,
+    router, storage_server,
+    workers::{Intervals, Workers},
+};
+use infrastructure::db;
 use tracing_subscriber::EnvFilter;
+
+/// Menos que `TimeoutStopSec` de la unidad de systemd.
+const WORKER_GRACE: Duration = Duration::from_secs(20);
+
+/// SIGINT o SIGTERM.
+async fn shutdown_signal() {
+    let interrupt = tokio::signal::ctrl_c();
+    match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        Ok(mut terminate) => {
+            tokio::select! {
+                _ = interrupt => {}
+                _ = terminate.recv() => {}
+            }
+        }
+        Err(_) => {
+            let _ = interrupt.await;
+        }
+    }
+}
+
+/// Tareas de operación con la misma configuración del servicio.
+async fn run_command(command: &str, config: &Config) -> ExitCode {
+    match command {
+        // Tras cambiar `KEK_BASE64`: vuelve a envolver cada DEK con la KEK vigente.
+        "rewrap-keys" => match config.state.rewrap_keys().await {
+            Ok(count) => {
+                tracing::info!(count, "claves reenvueltas");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                tracing::error!(%error, "rewrap-keys falló");
+                ExitCode::FAILURE
+            }
+        },
+        _ => {
+            tracing::error!("comando desconocido; disponible: rewrap-keys");
+            ExitCode::FAILURE
+        }
+    }
+}
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -20,6 +66,21 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Un `DATABASE_URL` con privilegios de más anularía RLS sin que nada lo delate.
+    match db::check_runtime_role(&config.state.pool).await {
+        Ok(true) => {}
+        Ok(false) => {
+            tracing::error!("DATABASE_URL debe usar un rol sin SUPERUSER, BYPASSRLS ni tablas");
+            return ExitCode::FAILURE;
+        }
+        Err(error) => {
+            tracing::error!(code = %error.0, "base de datos");
+            return ExitCode::FAILURE;
+        }
+    }
+    if let Some(command) = std::env::args().nth(1) {
+        return run_command(&command, &config).await;
+    }
     let listener = match tokio::net::TcpListener::bind(config.bind).await {
         Ok(listener) => listener,
         Err(error) => {
@@ -47,33 +108,23 @@ async fn main() -> ExitCode {
         },
     };
     tracing::info!(address = %config.bind, "escuchando");
-    let shutdown = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
-    let worker = workers::spawn_hold_expiry(
-        config.state.hold_expiry.clone(),
-        config.hold_expiry_interval,
+    let workers = Workers::start(
+        &config.state,
+        Intervals {
+            hold_expiry: config.hold_expiry_interval,
+            availability: config.availability_interval,
+            privacy: config.privacy_interval,
+            retention: config.retention_interval,
+            outbox: config.outbox_interval,
+            audit: config.audit_interval,
+        },
     );
-    let projector = workers::spawn_availability(
-        config.state.availability.clone(),
-        config.availability_interval,
-    );
-    let jobs = workers::spawn_privacy_jobs(config.state.privacy.clone(), config.privacy_interval);
-    let retention =
-        workers::spawn_retention(config.state.privacy.clone(), config.retention_interval);
-    let outbox = config.state.dispatcher().spawn(config.outbox_interval);
-    let limiters = workers::spawn_limiter_cleanup(config.state.limiters.clone());
     let app =
         router(config.state, Zones::default()).into_make_service_with_connect_info::<SocketAddr>();
     let served = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown)
+        .with_graceful_shutdown(shutdown_signal())
         .await;
-    worker.abort();
-    projector.abort();
-    jobs.abort();
-    retention.abort();
-    outbox.abort();
-    limiters.abort();
+    workers.shutdown(WORKER_GRACE).await;
     if let Some(files) = files {
         files.abort();
     }

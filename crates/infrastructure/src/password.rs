@@ -82,6 +82,22 @@ impl Argon2Hasher {
             .await?
     }
 
+    /// El hash guardado se calculó con otros parámetros.
+    #[must_use]
+    pub fn needs_rehash(&self, stored: &str) -> bool {
+        PasswordHash::new(stored)
+            .ok()
+            .and_then(|parsed| Params::try_from(&parsed).ok())
+            .is_some_and(|p| {
+                (p.m_cost(), p.t_cost(), p.p_cost())
+                    != (
+                        self.params.m_cost(),
+                        self.params.t_cost(),
+                        self.params.p_cost(),
+                    )
+            })
+    }
+
     pub async fn verify(
         &self,
         password: Zeroizing<String>,

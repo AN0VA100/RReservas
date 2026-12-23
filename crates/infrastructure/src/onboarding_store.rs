@@ -61,6 +61,7 @@ async fn facts(
     conn: &mut PgConnection,
     tenant: Uuid,
     dpa_version: &str,
+    gateway: &str,
 ) -> Result<PublishFacts, AppError> {
     let row = sqlx::query!(
         r#"SELECT
@@ -81,10 +82,11 @@ async fn facts(
                       WHERE r.tenant_id = t.id AND r.is_active) AS "rule!",
              EXISTS (SELECT 1 FROM tenant_integrations i
                       WHERE i.tenant_id = t.id AND i.status = 'verified'
-                        AND i.provider IN ('mock','mercadopago','webpay')) AS "payment!"
+                        AND i.provider = $3) AS "payment!"
            FROM tenants t WHERE t.id = $1"#,
         tenant,
         dpa_version,
+        gateway,
     )
     .fetch_optional(&mut *conn)
     .await
@@ -319,7 +321,7 @@ impl OnboardingStore for PgOnboardingStore {
                 id: r.id,
                 key: WrappedKey {
                     id: EncryptionKeyId::from_uuid(r.key_id),
-                    scope: scope_of_key(r.scope_type.as_deref())?,
+                    scope: scope_of_key(Some(r.scope_type.as_str()))?,
                     scope_id: r.scope_id,
                     kek_version: r.kek_version,
                     algorithm: r.algorithm,
@@ -421,16 +423,20 @@ impl OnboardingStore for PgOnboardingStore {
         &self,
         context: OnboardingContext,
         dpa_version: &str,
+        gateway: &str,
     ) -> Result<Vec<PublishRequirement>, AppError> {
         let mut tx = self.begin(context).await?;
         let tenant = context.staff.tenant_id.as_uuid();
-        Ok(facts(&mut tx, tenant, dpa_version).await?.missing())
+        Ok(facts(&mut tx, tenant, dpa_version, gateway)
+            .await?
+            .missing())
     }
 
     async fn publish(
         &self,
         context: OnboardingContext,
         dpa_version: &str,
+        gateway: &str,
         entry: AuditEntry,
     ) -> Result<Vec<PublishRequirement>, AppError> {
         let tenant = context.staff.tenant_id.as_uuid();
@@ -447,7 +453,9 @@ impl OnboardingStore for PgOnboardingStore {
         if status != "active" {
             return Err(domain::rbac::AccessError::Forbidden.into());
         }
-        let missing = facts(&mut tx, tenant, dpa_version).await?.missing();
+        let missing = facts(&mut tx, tenant, dpa_version, gateway)
+            .await?
+            .missing();
         if !missing.is_empty() {
             return Ok(missing);
         }
@@ -488,7 +496,7 @@ impl OnboardingStore for PgOnboardingStore {
                 status: parse(&r.status)?,
                 key: WrappedKey {
                     id: EncryptionKeyId::from_uuid(r.key_id),
-                    scope: scope_of_key(r.scope_type.as_deref())?,
+                    scope: scope_of_key(Some(r.scope_type.as_str()))?,
                     scope_id: r.scope_id,
                     kek_version: r.kek_version,
                     algorithm: r.algorithm,
@@ -502,7 +510,8 @@ impl OnboardingStore for PgOnboardingStore {
 
     async fn account_by_email(&self, email_bidx: [u8; 32]) -> Result<Option<AccountId>, AppError> {
         let id = sqlx::query_scalar!(
-            "SELECT id FROM accounts WHERE email_bidx = $1 AND status = 'active'",
+            "SELECT id FROM accounts
+              WHERE email_bidx = $1 AND status = 'active' AND email_verified_at IS NOT NULL",
             &email_bidx[..],
         )
         .fetch_optional(&self.pool)

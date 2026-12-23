@@ -88,6 +88,7 @@ pub struct AccountRecord {
     pub auth_version: i32,
     pub key: WrappedKey,
     pub email_enc: Option<Vec<u8>>,
+    pub email_verified: bool,
 }
 
 #[derive(Clone)]
@@ -288,6 +289,19 @@ pub trait PaymentProvider: Send + Sync + 'static {
         account: &GatewayAccount,
         external_payment_id: &str,
     ) -> impl Future<Output = InfraResult<Option<VerifiedPayment>>> + Send;
+    /// `true` si [`Self::commit_or_verify`] es lo que captura el dinero (Webpay): entonces solo
+    /// se llama para un intento propio de una reserva impaga.
+    fn commit_captures(&self) -> bool {
+        false
+    }
+    /// Consulta el pago sin confirmarlo jamás.
+    fn status(
+        &self,
+        account: &GatewayAccount,
+        external_payment_id: &str,
+    ) -> impl Future<Output = InfraResult<Option<VerifiedPayment>>> + Send {
+        self.commit_or_verify(account, external_payment_id)
+    }
     /// Repetirlo con la misma `idempotency_key` no devuelve el dinero dos veces.
     fn refund(
         &self,
@@ -300,11 +314,129 @@ pub trait PaymentProvider: Send + Sync + 'static {
 
 // ── Puertos ─────────────────────────────────────────────────────────────────
 
+/// Correos de la cuenta global, sin local de por medio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountMail {
+    VerifyEmail,
+    ResetPassword,
+    /// Alguien intentó registrarse con un correo que ya tiene cuenta.
+    AlreadyRegistered,
+}
+
+impl AccountMail {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::VerifyEmail => "verify_email",
+            Self::ResetPassword => "reset_password",
+            Self::AlreadyRegistered => "already_registered",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        [
+            Self::VerifyEmail,
+            Self::ResetPassword,
+            Self::AlreadyRegistered,
+        ]
+        .into_iter()
+        .find(|m| m.as_str() == value)
+    }
+}
+
+/// Trabajo `account.email` ya tomado.
+pub struct AccountMailJob {
+    pub id: Uuid,
+    pub account_id: AccountId,
+    pub kind: AccountMail,
+    pub attempts: u32,
+    pub max_attempts: u32,
+}
+
+pub trait AccountMailer: Send + Sync + 'static {
+    /// `token` es el secreto del enlace, si el correo lleva uno.
+    fn deliver_account(
+        &self,
+        to: &str,
+        kind: AccountMail,
+        token: Option<&str>,
+        idempotency_key: &str,
+    ) -> impl Future<Output = Result<(), crate::notifications::MailError>> + Send;
+}
+
 /// Persistencia y estado efímero de autenticación. Cada método es una transacción.
 pub trait AuthStore: Send + Sync + 'static {
-    /// `false` si el correo o teléfono ya estaban registrados.
+    /// `false` si el correo ya estaba registrado. Un teléfono ajeno se descarta sin avisar: nadie
+    /// ha probado aún de quién es. Encola la verificación del correo.
     fn create_account(&self, account: NewAccount)
     -> impl Future<Output = InfraResult<bool>> + Send;
+    /// Encola un correo para la cuenta activa de esa dirección, si existe. Como máximo uno por
+    /// tipo y cuenta cada pocos minutos.
+    fn queue_account_mail(
+        &self,
+        email: BlindHash,
+        kind: AccountMail,
+    ) -> impl Future<Output = InfraResult<()>> + Send;
+    fn claim_account_mail(
+        &self,
+        worker: &str,
+    ) -> impl Future<Output = InfraResult<Option<AccountMailJob>>> + Send;
+    /// `retry_in = None` con `error` = `dead_letter`.
+    fn finish_account_mail(
+        &self,
+        job: Uuid,
+        worker: &str,
+        error: Option<&str>,
+        retry_in: Option<jiff::SignedDuration>,
+    ) -> impl Future<Output = InfraResult<()>> + Send;
+    /// Guarda el hash de un enlace nuevo.
+    fn save_account_token(
+        &self,
+        account: AccountId,
+        kind: AccountMail,
+        hash: [u8; 32],
+        expires_at: Timestamp,
+    ) -> impl Future<Output = InfraResult<()>> + Send;
+    /// Consume el enlace y marca el correo como verificado.
+    fn verify_email(&self, token: [u8; 32]) -> impl Future<Output = InfraResult<bool>> + Send;
+    /// Consume el enlace, fija la contraseña y revoca todas las sesiones. Si nadie había probado
+    /// ser dueño del correo, también quita los factores que otra persona pudo enrolar.
+    fn reset_password(
+        &self,
+        token: [u8; 32],
+        password_hash: String,
+    ) -> impl Future<Output = InfraResult<bool>> + Send;
+    fn password_hash(
+        &self,
+        account: AccountId,
+    ) -> impl Future<Output = InfraResult<Option<String>>> + Send;
+    /// Cambia la contraseña y revoca todas las sesiones.
+    fn change_password(
+        &self,
+        account: AccountId,
+        password_hash: String,
+    ) -> impl Future<Output = InfraResult<()>> + Send;
+    fn revoke_all_sessions(
+        &self,
+        account: AccountId,
+    ) -> impl Future<Output = InfraResult<()>> + Send;
+    /// Sustituye un hash con parámetros antiguos, si nadie lo cambió entretanto.
+    fn upgrade_password_hash(
+        &self,
+        account: AccountId,
+        old: &str,
+        new: String,
+    ) -> impl Future<Output = InfraResult<()>> + Send;
+    /// Cuenta un intento de contraseña. `false` = hay que esperar.
+    fn claim_login_attempt(
+        &self,
+        email: BlindHash,
+    ) -> impl Future<Output = InfraResult<bool>> + Send;
+    fn clear_login_attempts(
+        &self,
+        email: BlindHash,
+    ) -> impl Future<Output = InfraResult<()>> + Send;
     fn credentials_by_email(
         &self,
         email: BlindHash,
@@ -334,7 +466,9 @@ pub trait AuthStore: Send + Sync + 'static {
         account: AccountId,
     ) -> impl Future<Output = InfraResult<Option<domain::CustomerId>>> + Send;
 
-    fn create_session(&self, session: NewSession) -> impl Future<Output = InfraResult<()>> + Send;
+    /// `false` si la versión de la cuenta cambió desde que se comprobaron las credenciales.
+    fn create_session(&self, session: NewSession)
+    -> impl Future<Output = InfraResult<bool>> + Send;
     fn rotate_session(
         &self,
         old_hash: [u8; 32],
@@ -460,6 +594,9 @@ pub trait Toolkit: Send + Sync + 'static {
         password: Zeroizing<String>,
         hash: Option<String>,
     ) -> impl Future<Output = InfraResult<bool>> + Send;
+
+    /// El hash usa parámetros distintos de los vigentes.
+    fn password_needs_rehash(&self, hash: &str) -> bool;
 
     fn new_data_key(&self, scope: KeyScope, scope_id: Uuid) -> InfraResult<WrappedKey>;
     fn encrypt(&self, key: &WrappedKey, context: &str, plain: &[u8]) -> InfraResult<Vec<u8>>;

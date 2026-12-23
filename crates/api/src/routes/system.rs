@@ -20,6 +20,9 @@ const READY_TIMEOUT: Duration = Duration::from_secs(2);
 pub struct HealthView {
     /// `ok` o `unavailable`.
     status: &'static str,
+    /// Tareas en segundo plano sin una pasada correcta reciente. La API sigue atendiendo.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    stalled_workers: Vec<&'static str>,
 }
 
 pub fn health() -> Router<SharedState> {
@@ -35,7 +38,10 @@ pub fn openapi() -> Router<SharedState> {
 #[utoipa::path(get, path = "/api/v1/health/live",
     responses((status = 200, body = HealthView)))]
 pub async fn live() -> Json<HealthView> {
-    Json(HealthView { status: "ok" })
+    Json(HealthView {
+        status: "ok",
+        stalled_workers: Vec::new(),
+    })
 }
 
 #[utoipa::path(get, path = "/api/v1/health/ready",
@@ -43,11 +49,18 @@ pub async fn live() -> Json<HealthView> {
 pub async fn ready(State(state): State<SharedState>) -> (StatusCode, Json<HealthView>) {
     let ping = sqlx::query("SELECT 1").execute(&state.pool);
     match tokio::time::timeout(READY_TIMEOUT, ping).await {
-        Ok(Ok(_)) => (StatusCode::OK, Json(HealthView { status: "ok" })),
+        Ok(Ok(_)) => (
+            StatusCode::OK,
+            Json(HealthView {
+                status: "ok",
+                stalled_workers: state.heartbeats.stalled(),
+            }),
+        ),
         Ok(Err(_)) | Err(_) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(HealthView {
                 status: "unavailable",
+                stalled_workers: Vec::new(),
             }),
         ),
     }

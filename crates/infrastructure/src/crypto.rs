@@ -129,6 +129,7 @@ impl EnvelopeCrypto {
         self
     }
 
+    /// El servicio usa siempre XChaCha20: esto existe para probar que los datos en AES se leen.
     #[must_use]
     pub fn with_aes_gcm(mut self) -> Self {
         self.algorithm = AES_256_GCM;
@@ -170,6 +171,26 @@ impl EnvelopeCrypto {
         }
         dek.copy_from_slice(&plain);
         Ok(dek)
+    }
+
+    #[must_use]
+    pub fn current_version(&self) -> i32 {
+        self.current
+    }
+
+    /// La misma DEK envuelta con la KEK vigente: lo ya cifrado no cambia.
+    pub fn rewrap(&self, key: &WrappedKey) -> Result<WrappedKey, InfraError> {
+        let dek = self.unwrap_key(key)?;
+        let kek = self.keks.get(&self.current).ok_or_else(|| fail("kek"))?;
+        let aad = Self::wrap_aad(key.id, key.scope, key.scope_id, self.current);
+        Ok(WrappedKey {
+            id: key.id,
+            scope: key.scope,
+            scope_id: key.scope_id,
+            kek_version: self.current,
+            algorithm: key.algorithm.clone(),
+            wrapped: Some(seal(&key.algorithm, kek, aad.as_bytes(), dek.as_slice())?),
+        })
     }
 
     /// `context` identifica columna y fila: un valor copiado a otra celda no descifra.
@@ -255,6 +276,17 @@ mod tests {
             // Rotación de KEK: la anterior sigue desenvolviendo.
             let rotated = EnvelopeCrypto::new(2, key()).with_previous_kek(1, old.clone());
             assert!(rotated.decrypt(&dek, "t.col:1", &sealed).is_ok());
+            // Reenvuelta, ya no necesita la KEK anterior.
+            let current = key();
+            let both = EnvelopeCrypto::new(2, current.clone()).with_previous_kek(1, old.clone());
+            let rewrapped = both.rewrap(&dek).unwrap();
+            assert_eq!(rewrapped.kek_version, 2);
+            let only_new = EnvelopeCrypto::new(2, current);
+            assert!(only_new.decrypt(&dek, "t.col:1", &sealed).is_err());
+            assert_eq!(
+                *only_new.decrypt(&rewrapped, "t.col:1", &sealed).unwrap(),
+                b"secreto"
+            );
             // Cambiar el alcance de la DEK la invalida; destruirla también.
             let moved = WrappedKey {
                 scope_id: Uuid::new_v4(),

@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT e.n AS \"n!\", b.id\n             FROM unnest($2::timestamptz[], $3::timestamptz[]) WITH ORDINALITY AS e(s, f, n)\n             JOIN booking_allocations a ON a.blocked_range && tstzrange(e.s, e.f)\n             JOIN bookings b ON b.tenant_id = a.tenant_id AND b.id = a.booking_id\n            WHERE a.tenant_id = $1 AND a.holds_slot AND b.status IN ('confirmed', 'checked_in')\n              AND ($4::uuid IS NULL OR a.resource_id = $4)\n            ORDER BY 1, b.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TimestamptzArray",
+        "TimestamptzArray",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      false
+    ]
+  },
+  "hash": "425314ded4788108b2f922fd24e15beb1869e64b53ad21916a92c8f91fa5df0f"
+}

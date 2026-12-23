@@ -1,14 +1,18 @@
 //! [`PaymentTx`] sobre la transacción de reservas.
 
 use application::{
-    AppError, booking_ports::*, onboarding::StoredIntegration, payment_ports::*, ports::WrappedKey,
+    AppError, booking_ports::*, onboarding::StoredIntegration, outbox::NewJob, payment_ports::*,
+    payments::JOB_PAYMENT_RECONCILE, ports::WrappedKey,
 };
 use domain::{
     BookingId, CustomerId, EncryptionKeyId, MemberId, PaymentId, RefundId, RescheduleRequestId,
     ResourceId, ServiceId, TenantId,
-    payment::{PaymentStatus, RefundStatus},
+    payment::{AttemptStatus, PaymentStatus, RefundStatus},
 };
+use jiff::Timestamp;
+use serde_json::json;
 use subtle::ConstantTimeEq;
+use uuid::Uuid;
 
 use crate::{
     app_error,
@@ -16,6 +20,7 @@ use crate::{
         PgBookingStore, PgBookingTx, booking_record, parse, reschedule_record, scope_of_key,
         time_range,
     },
+    outbox_store::insert_once,
 };
 
 macro_rules! payment_record {
@@ -47,6 +52,21 @@ macro_rules! refund_view {
             provider_refund_id: $r.provider_refund_id,
             notes: $r.notes,
             created_at: $r.created_at.to_jiff(),
+        })
+    };
+}
+
+macro_rules! attempt_record {
+    ($r:expr) => {
+        Ok::<_, AppError>(AttemptRecord {
+            id: $r.id,
+            payment_id: PaymentId::from_uuid($r.payment_id),
+            booking_id: BookingId::from_uuid($r.booking_id),
+            provider_token: $r.provider_token,
+            amount_clp: $r.amount_clp,
+            status: parse(&$r.status)?,
+            created_at: $r.created_at.to_jiff(),
+            updated_at: $r.updated_at.to_jiff(),
         })
     };
 }
@@ -94,6 +114,123 @@ impl PaymentStore for PgBookingStore {
 }
 
 impl PaymentTx for PgBookingTx {
+    async fn save_attempt(&mut self, attempt: &NewAttempt<'_>) -> Result<Uuid, AppError> {
+        sqlx::query_scalar!(
+            "INSERT INTO payment_attempts (id, tenant_id, payment_id, provider, provider_token,
+                 amount_clp, status) VALUES ($1, $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (tenant_id, provider, provider_token)
+             DO UPDATE SET status = EXCLUDED.status, updated_at = now()
+             RETURNING id",
+            attempt.id,
+            self.tenant()?,
+            attempt.payment_id.as_uuid(),
+            attempt.provider,
+            attempt.provider_token,
+            attempt.amount_clp,
+            attempt.status.as_str(),
+        )
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(app_error)
+    }
+
+    async fn attempt(&mut self, id: Uuid) -> Result<Option<AttemptRecord>, AppError> {
+        sqlx::query!(
+            r#"SELECT a.id, a.payment_id, p.booking_id, a.provider_token, a.amount_clp, a.status,
+                      a.created_at AS "created_at: jiff_sqlx::Timestamp",
+                      a.updated_at AS "updated_at: jiff_sqlx::Timestamp"
+                 FROM payment_attempts a
+                 JOIN payments p ON p.tenant_id = a.tenant_id AND p.id = a.payment_id
+                WHERE a.tenant_id = $1 AND a.id = $2"#,
+            self.tenant()?,
+            id,
+        )
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(app_error)?
+        .map(|r| attempt_record!(r))
+        .transpose()
+    }
+
+    async fn attempt_by_token(
+        &mut self,
+        provider: &'static str,
+        token: &str,
+    ) -> Result<Option<AttemptRecord>, AppError> {
+        sqlx::query!(
+            r#"SELECT a.id, a.payment_id, p.booking_id, a.provider_token, a.amount_clp, a.status,
+                      a.created_at AS "created_at: jiff_sqlx::Timestamp",
+                      a.updated_at AS "updated_at: jiff_sqlx::Timestamp"
+                 FROM payment_attempts a
+                 JOIN payments p ON p.tenant_id = a.tenant_id AND p.id = a.payment_id
+                WHERE a.tenant_id = $1 AND a.provider = $2 AND a.provider_token = $3"#,
+            self.tenant()?,
+            provider,
+            token,
+        )
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(app_error)?
+        .map(|r| attempt_record!(r))
+        .transpose()
+    }
+
+    async fn committing_attempt(
+        &mut self,
+        payment: PaymentId,
+    ) -> Result<Option<AttemptRecord>, AppError> {
+        sqlx::query!(
+            r#"SELECT a.id, a.payment_id, p.booking_id, a.provider_token, a.amount_clp, a.status,
+                      a.created_at AS "created_at: jiff_sqlx::Timestamp",
+                      a.updated_at AS "updated_at: jiff_sqlx::Timestamp"
+                 FROM payment_attempts a
+                 JOIN payments p ON p.tenant_id = a.tenant_id AND p.id = a.payment_id
+                WHERE a.tenant_id = $1 AND a.payment_id = $2 AND a.status = 'committing'"#,
+            self.tenant()?,
+            payment.as_uuid(),
+        )
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(app_error)?
+        .map(|r| attempt_record!(r))
+        .transpose()
+    }
+
+    async fn set_attempt_status(
+        &mut self,
+        id: Uuid,
+        status: AttemptStatus,
+    ) -> Result<(), AppError> {
+        let done = sqlx::query!(
+            "UPDATE payment_attempts SET status = $3, updated_at = now()
+              WHERE tenant_id = $1 AND id = $2",
+            self.tenant()?,
+            id,
+            status.as_str(),
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(app_error)?;
+        exactly_one(done.rows_affected())
+    }
+
+    async fn schedule_reconcile(
+        &mut self,
+        attempt: Uuid,
+        round: u32,
+        at: Timestamp,
+    ) -> Result<(), AppError> {
+        let tenant = TenantId::from_uuid(self.tenant()?);
+        let job = NewJob {
+            job_type: JOB_PAYMENT_RECONCILE,
+            dedupe_key: format!("{JOB_PAYMENT_RECONCILE}:{attempt}:{round}"),
+            payload: json!({ "id": attempt, "round": round }),
+            run_at: Some(at),
+        };
+        insert_once(&mut self.tx, tenant, &job).await?;
+        Ok(())
+    }
+
     async fn payment(
         &mut self,
         id: PaymentId,
@@ -142,15 +279,20 @@ impl PaymentTx for PgBookingTx {
         .collect()
     }
 
-    async fn payments(&mut self) -> Result<Vec<PaymentRecord>, AppError> {
+    async fn payments(&mut self, after: Option<Uuid>) -> Result<Vec<PaymentRecord>, AppError> {
         let tenant = self.tenant()?;
         sqlx::query!(
             r#"SELECT id, booking_id, provider, payment_type, amount_clp, status,
                       external_payment_id, paid_at AS "paid_at: jiff_sqlx::Timestamp",
                       forfeited_at AS "forfeited_at: jiff_sqlx::Timestamp",
                       created_at AS "created_at: jiff_sqlx::Timestamp"
-                 FROM payments WHERE tenant_id = $1 ORDER BY created_at DESC, id LIMIT 500"#,
+                 FROM payments
+                WHERE tenant_id = $1
+                  AND ($2::uuid IS NULL OR (created_at, id) <
+                       (SELECT p.created_at, p.id FROM payments p WHERE p.id = $2))
+                ORDER BY created_at DESC, id DESC LIMIT 500"#,
             tenant,
+            after,
         )
         .fetch_all(&mut *self.tx)
         .await
@@ -266,7 +408,7 @@ impl PaymentTx for PgBookingTx {
                 id: r.id,
                 key: WrappedKey {
                     id: EncryptionKeyId::from_uuid(r.key_id),
-                    scope: scope_of_key(r.scope_type.as_deref())?,
+                    scope: scope_of_key(Some(r.scope_type.as_str()))?,
                     scope_id: r.scope_id,
                     kek_version: r.kek_version,
                     algorithm: r.algorithm,
@@ -285,7 +427,7 @@ impl PaymentTx for PgBookingTx {
             "INSERT INTO payment_webhook_events (provider, external_event_id, tenant_id,
                  payment_id, payload_sha256, processed_at)
              VALUES ($1, $2, $3, $4, $5, now())
-             ON CONFLICT (provider, external_event_id) DO NOTHING",
+             ON CONFLICT (tenant_id, provider, external_event_id) DO NOTHING",
             event.provider,
             event.external_event_id,
             self.tenant()?,
@@ -374,14 +516,18 @@ impl PaymentTx for PgBookingTx {
         .transpose()
     }
 
-    async fn refunds(&mut self) -> Result<Vec<RefundView>, AppError> {
+    async fn refunds(&mut self, after: Option<Uuid>) -> Result<Vec<RefundView>, AppError> {
         let tenant = self.tenant()?;
         sqlx::query!(
             r#"SELECT id, payment_id, booking_id, amount_clp, reason, status, provider_refund_id,
                       notes, created_at AS "created_at: jiff_sqlx::Timestamp"
-                 FROM refund_records WHERE tenant_id = $1
-                ORDER BY created_at DESC, id LIMIT 500"#,
+                 FROM refund_records
+                WHERE tenant_id = $1
+                  AND ($2::uuid IS NULL OR (created_at, id) <
+                       (SELECT p.created_at, p.id FROM refund_records p WHERE p.id = $2))
+                ORDER BY created_at DESC, id DESC LIMIT 500"#,
             tenant,
+            after,
         )
         .fetch_all(&mut *self.tx)
         .await

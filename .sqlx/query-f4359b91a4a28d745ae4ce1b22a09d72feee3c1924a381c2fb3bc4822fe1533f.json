@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO external_busy_blocks (id, tenant_id, sync_state_id, resource_id,\n                 external_event_id, busy_range)\n             SELECT gen_random_uuid(), $1, $2, $3, e.id, tstzrange(e.s, e.f)\n               FROM (SELECT DISTINCT ON (id) id, s, f\n                       FROM unnest($4::text[], $5::timestamptz[], $6::timestamptz[])\n                            WITH ORDINALITY AS u(id, s, f, n)\n                      ORDER BY id, n DESC) e\n             ON CONFLICT (tenant_id, sync_state_id, external_event_id) DO UPDATE SET\n                 busy_range = excluded.busy_range, resource_id = excluded.resource_id,\n                 updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "TimestamptzArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f4359b91a4a28d745ae4ce1b22a09d72feee3c1924a381c2fb3bc4822fe1533f"
+}

@@ -159,6 +159,11 @@ pub struct DataProcessor {
 }
 
 /// Operaciones de privacidad. RLS acota cada una al contexto de la transacción.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CustomerPage {
+    pub after: Option<Uuid>,
+}
+
 pub trait PrivacyTx: BookingTx {
     // ── Consentimientos ─────────────────────────────────────────────────────
     /// Los visibles en el contexto, el más reciente primero.
@@ -175,6 +180,11 @@ pub trait PrivacyTx: BookingTx {
         &mut self,
         request: &NewRequest,
     ) -> impl Future<Output = StoreResult<()>> + Send;
+    /// Página para el local, posteriores a `after`.
+    fn requests_page(
+        &mut self,
+        after: Option<Uuid>,
+    ) -> impl Future<Output = StoreResult<Vec<RequestRecord>>> + Send;
     fn requests(&mut self) -> impl Future<Output = StoreResult<Vec<RequestRecord>>> + Send;
     fn request(
         &mut self,
@@ -197,15 +207,37 @@ pub trait PrivacyTx: BookingTx {
         job_type: &'static str,
         worker: &str,
     ) -> impl Future<Output = StoreResult<Option<PrivacyJob>>> + Send;
-    fn finish_job(&mut self, job: Uuid) -> impl Future<Output = StoreResult<()>> + Send;
+    /// Estas tres no tienen efecto si el trabajo ya lo tomó otro `worker`.
+    fn finish_job(
+        &mut self,
+        job: Uuid,
+        worker: &str,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
     /// Reintento con espera creciente; `dead_letter` al agotar los intentos.
-    fn fail_job(&mut self, job: Uuid, error: &str) -> impl Future<Output = StoreResult<()>> + Send;
+    fn fail_job(
+        &mut self,
+        job: Uuid,
+        worker: &str,
+        error: &str,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
     /// Vuelve a intentarlo más tarde sin gastar intentos.
     fn postpone_job(
         &mut self,
         job: Uuid,
+        worker: &str,
         delay_secs: u32,
     ) -> impl Future<Output = StoreResult<()>> + Send;
+    /// Encola el borrado de un archivo: ocurre después de confirmar, con reintentos.
+    fn enqueue_deletion(
+        &mut self,
+        tenant: Option<TenantId>,
+        key: &str,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
+    /// Toma un borrado vencido del alcance de la transacción: trabajo y clave del archivo.
+    fn claim_deletion(
+        &mut self,
+        worker: &str,
+    ) -> impl Future<Output = StoreResult<Option<(Uuid, String)>>> + Send;
 
     // ── Titular en un local ─────────────────────────────────────────────────
     /// Con `for_update` bloquea las filas hasta el fin de la transacción.
@@ -310,6 +342,14 @@ pub trait PrivacyTx: BookingTx {
         &mut self,
         updated_before: Timestamp,
     ) -> impl Future<Output = StoreResult<Vec<BookingId>>> + Send;
+    /// Reservas de invitados terminadas antes de esa fecha, sin nada pendiente y aún con datos
+    /// de contacto.
+    fn stale_guest_contacts(
+        &mut self,
+        ended_before: Timestamp,
+    ) -> impl Future<Output = StoreResult<Vec<BookingId>>> + Send;
+    /// Sesiones, enlaces, trabajos y avisos técnicos vencidos.
+    fn purge_technical(&mut self) -> impl Future<Output = StoreResult<u64>> + Send;
     fn delete_whatsapp_sessions(
         &mut self,
         updated_before: Timestamp,
@@ -322,7 +362,11 @@ pub trait PrivacyTx: BookingTx {
 
     // ── Cartera y cumplimiento ──────────────────────────────────────────────
     /// Clientes del local cuyos datos no se han suprimido.
-    fn crm_customers(&mut self) -> impl Future<Output = StoreResult<Vec<SealedCustomer>>> + Send;
+    /// `page = None`: todos (exportación); si no, la página posterior a ese cliente.
+    fn crm_customers(
+        &mut self,
+        page: Option<CustomerPage>,
+    ) -> impl Future<Output = StoreResult<Vec<SealedCustomer>>> + Send;
     fn incidents(&mut self) -> impl Future<Output = StoreResult<Vec<Incident>>> + Send;
     fn insert_incident(
         &mut self,

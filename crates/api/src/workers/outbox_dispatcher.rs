@@ -2,7 +2,7 @@
 //! deja en `dead_letter` lo que no tiene arreglo. Los logs llevan solo identificadores y
 //! códigos técnicos.
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use application::{
     AppError,
@@ -11,16 +11,16 @@ use application::{
     outbox::*,
     payments::{
         JOB_BOOKING_CANCELLED_BY_CLIENT, JOB_BOOKING_CANCELLED_BY_TENANT, JOB_BOOKING_CONFIRMED,
-        JOB_LATE_PAYMENT_ALERT, JOB_PAYMENT_REVIEW_ALERT, JOB_REFUND_REQUESTED,
+        JOB_LATE_PAYMENT_ALERT, JOB_PAYMENT_RECONCILE, JOB_PAYMENT_REVIEW_ALERT,
+        JOB_REFUND_DUPLICATE, JOB_REFUND_REQUESTED,
     },
     reschedule::{JOB_RESCHEDULE_APPROVED, JOB_RESCHEDULE_REJECTED, JOB_RESCHEDULE_REQUESTED},
 };
 use domain::{BookingId, TenantId};
 use infrastructure::outbox_store::PgOutboxStore;
 use serde_json::json;
-use tokio::task::JoinHandle;
 
-use crate::{Notifications, Sync, WhatsAppBot};
+use crate::{Notifications, Payments, Sync, WhatsAppBot};
 
 /// Trabajos por local y pasada: deben terminar antes de darse por abandonados.
 const BATCH: u32 = 10;
@@ -31,6 +31,8 @@ pub struct Dispatched {
     pub done: u64,
     pub retried: u64,
     pub dead: u64,
+    /// Locales cuya tanda no se pudo procesar.
+    pub failed: u64,
 }
 
 #[derive(Clone)]
@@ -38,6 +40,7 @@ pub struct OutboxDispatcher {
     outbox: Arc<PgOutboxStore>,
     notifications: Notifications,
     sync: Sync,
+    payments: Payments,
     whatsapp: Option<WhatsAppBot>,
     worker: Arc<str>,
 }
@@ -47,12 +50,14 @@ impl OutboxDispatcher {
         outbox: Arc<PgOutboxStore>,
         notifications: Notifications,
         sync: Sync,
+        payments: Payments,
         whatsapp: Option<WhatsAppBot>,
     ) -> Self {
         Self {
             outbox,
             notifications,
             sync,
+            payments,
             whatsapp,
             worker: format!("outbox-{}", uuid::Uuid::new_v4().simple()).into(),
         }
@@ -62,10 +67,18 @@ impl OutboxDispatcher {
     pub async fn run_once(&self) -> Result<Dispatched, AppError> {
         let mut total = Dispatched::default();
         for tenant in self.outbox.tenants_with_work(DISPATCHED).await? {
-            let pass = self.run_tenant(tenant).await?;
-            total.done += pass.done;
-            total.retried += pass.retried;
-            total.dead += pass.dead;
+            match self.run_tenant(tenant).await {
+                Ok(pass) => {
+                    total.done += pass.done;
+                    total.retried += pass.retried;
+                    total.dead += pass.dead;
+                }
+                // El fallo de un local no detiene la cola de los demás.
+                Err(error) => {
+                    total.failed += 1;
+                    tracing::error!(%tenant, %error, "outbox de un local falló");
+                }
+            }
         }
         Ok(total)
     }
@@ -141,9 +154,27 @@ impl OutboxDispatcher {
         let tenant = job.tenant_id;
         let booking = || job.entity().map(BookingId::from_uuid);
         match job.job_type.as_str() {
-            JOB_BOOKING_CREATED | JOB_BOOKING_APPROVED => {
-                self.email(job, Template::MagicLink, Some(booking()?)).await
+            JOB_BOOKING_CREATED => {
+                let id = Some(booking()?);
+                self.email(job, Template::MagicLink, id).await?;
+                // Se descarta al enviarla si la reserva no necesita aprobación.
+                self.email(job, Template::AlertApprovalRequested, id).await
             }
+            JOB_BOOKING_APPROVED => self.email(job, Template::MagicLink, Some(booking()?)).await,
+            JOB_BOOKING_REJECTED => {
+                self.email(job, Template::BookingRejected, Some(booking()?))
+                    .await
+            }
+            JOB_RESCHEDULE_REQUESTED => {
+                let found = self
+                    .notifications
+                    .booking_of(tenant, Related::Reschedule(job.entity()?))
+                    .await?;
+                self.email(job, Template::AlertRescheduleRequested, found)
+                    .await
+            }
+            JOB_PAYMENT_RECONCILE => self.payments.reconcile(job).await,
+            JOB_REFUND_DUPLICATE => self.payments.refund_duplicate(job).await,
             JOB_BOOKING_CONFIRMED => {
                 let id = booking()?;
                 self.email(job, Template::Confirmation, Some(id)).await?;
@@ -190,8 +221,13 @@ impl OutboxDispatcher {
                 self.email(job, Template::AlertCalendarConflict, Some(booking()?))
                     .await
             }
-            // Sin correo ni calendario asociados.
-            JOB_BOOKING_REJECTED | JOB_RESCHEDULE_REQUESTED | JOB_REFUND_REQUESTED => Ok(()),
+            JOB_REFUND_REQUESTED => {
+                let found = self
+                    .notifications
+                    .booking_of(tenant, Related::Refund(job.entity()?))
+                    .await?;
+                self.email(job, Template::AlertRefundRequested, found).await
+            }
             JOB_EMAIL => self.notifications.send(job).await,
             // Sin WhatsApp en este despliegue no queda a quién avisar.
             JOB_WHATSAPP => match &self.whatsapp {
@@ -208,20 +244,10 @@ impl OutboxDispatcher {
         }
     }
 
-    /// Programa lo periódico del calendario y vacía la cola cada `every`.
-    pub fn spawn(self, every: Duration) -> JoinHandle<()> {
-        tokio::spawn(async move {
-            let mut ticks = tokio::time::interval(every);
-            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            loop {
-                ticks.tick().await;
-                if let Err(error) = self.sync.schedule().await {
-                    tracing::error!(%error, "calendar schedule falló");
-                }
-                if let Err(error) = self.run_once().await {
-                    tracing::error!(%error, "outbox falló");
-                }
-            }
-        })
+    /// Programa lo periódico del calendario y vacía la cola. Las dos partes se intentan siempre.
+    pub async fn pass(&self) -> Result<(), AppError> {
+        let scheduled = self.sync.schedule().await;
+        self.run_once().await?;
+        scheduled
     }
 }

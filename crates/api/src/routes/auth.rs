@@ -3,7 +3,7 @@
 use application::{
     AppError,
     auth::{Device, LoginOutcome, LoginTarget, Registration, SecondFactor, SessionTokens},
-    ports::IssuedToken,
+    ports::{AccountMail, IssuedToken},
 };
 use axum::{
     Json, Router,
@@ -160,9 +160,38 @@ pub struct CeremonyResponse {
     options: Value,
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct EmailRequest {
+    email: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct EmailTokenRequest {
+    /// Secreto del enlace recibido por correo.
+    token: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct PasswordResetRequest {
+    token: String,
+    password: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct PasswordChangeRequest {
+    current_password: String,
+    new_password: String,
+}
+
 pub fn router() -> Router<SharedState> {
     Router::new()
         .route("/register", post(register))
+        .route("/email/verify", post(verify_email))
+        .route("/email/resend", post(resend_verification))
+        .route("/password/forgot", post(forgot_password))
+        .route("/password/reset", post(reset_password))
+        .route("/password/change", post(change_password))
+        .route("/sessions/revoke-all", post(revoke_all_sessions))
         .route("/login", post(login))
         .route("/logout", post(logout))
         .route("/refresh", post(refresh))
@@ -247,9 +276,95 @@ pub async fn register(
     Ok(StatusCode::ACCEPTED)
 }
 
+#[utoipa::path(post, path = "/api/v1/auth/email/verify", request_body = EmailTokenRequest,
+    responses((status = 204), (status = 401, body = ErrorBody)))]
+pub async fn verify_email(
+    State(state): State<SharedState>,
+    Body(body): Body<EmailTokenRequest>,
+) -> Result<StatusCode, ApiError> {
+    state.auth.verify_email(&body.token).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(post, path = "/api/v1/auth/email/resend", request_body = EmailRequest,
+    responses((status = 202, description = "Aceptado, exista o no la cuenta"),
+              (status = 400, body = ErrorBody)))]
+pub async fn resend_verification(
+    State(state): State<SharedState>,
+    Body(body): Body<EmailRequest>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .auth
+        .request_mail(&body.email, AccountMail::VerifyEmail)
+        .await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+#[utoipa::path(post, path = "/api/v1/auth/password/forgot", request_body = EmailRequest,
+    responses((status = 202, description = "Aceptado, exista o no la cuenta"),
+              (status = 400, body = ErrorBody)))]
+pub async fn forgot_password(
+    State(state): State<SharedState>,
+    Body(body): Body<EmailRequest>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .auth
+        .request_mail(&body.email, AccountMail::ResetPassword)
+        .await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// No abre sesión: después hay que iniciarla, con el segundo factor si lo hay.
+#[utoipa::path(post, path = "/api/v1/auth/password/reset", request_body = PasswordResetRequest,
+    responses((status = 204), (status = 400, body = ErrorBody), (status = 401, body = ErrorBody)))]
+pub async fn reset_password(
+    State(state): State<SharedState>,
+    Body(body): Body<PasswordResetRequest>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .auth
+        .reset_password(&body.token, Zeroizing::new(body.password))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Cierra todas las sesiones, incluida esta.
+#[utoipa::path(post, path = "/api/v1/auth/password/change", request_body = PasswordChangeRequest,
+    security(("bearer" = [])),
+    responses((status = 204), (status = 401, body = ErrorBody), (status = 403, body = ErrorBody),
+              (status = 429, body = ErrorBody)))]
+pub async fn change_password(
+    AuthenticatedUser(principal): AuthenticatedUser,
+    State(state): State<SharedState>,
+    Body(body): Body<PasswordChangeRequest>,
+) -> Result<Response, ApiError> {
+    state
+        .auth
+        .change_password(
+            &principal,
+            Zeroizing::new(body.current_password),
+            Zeroizing::new(body.new_password),
+        )
+        .await?;
+    let clear = cookie("", 0)?;
+    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response())
+}
+
+/// Cierra todas las sesiones de la cuenta, incluida esta.
+#[utoipa::path(post, path = "/api/v1/auth/sessions/revoke-all", security(("bearer" = [])),
+    responses((status = 204), (status = 401, body = ErrorBody)))]
+pub async fn revoke_all_sessions(
+    AuthenticatedUser(principal): AuthenticatedUser,
+    State(state): State<SharedState>,
+) -> Result<Response, ApiError> {
+    state.auth.revoke_all_sessions(&principal).await?;
+    let clear = cookie("", 0)?;
+    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response())
+}
+
 #[utoipa::path(post, path = "/api/v1/auth/login", request_body = LoginRequest,
     responses((status = 200, body = TokenResponse, description = "O `ChallengeResponse` si la cuenta tiene MFA"),
-              (status = 401, body = ErrorBody)))]
+              (status = 401, body = ErrorBody), (status = 429, body = ErrorBody)))]
 pub async fn login(
     _csrf: SameOrigin,
     State(state): State<SharedState>,

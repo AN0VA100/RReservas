@@ -238,6 +238,25 @@ impl<S: BookingStore> RescheduleService<S> {
     ) -> Result<RescheduleRecord, AppError> {
         validate_proposal(&proposal)?;
         let (tenant, id) = client.booking();
+        // La agenda pública usa otra conexión: se lee antes de abrir la transacción.
+        if !proposal.resource_ids.is_empty() {
+            let mut tx = self.store.begin(client.context()).await?;
+            let booking = tx.booking(id, false).await?.ok_or(AppError::NotFound)?;
+            drop(tx);
+            let schedule = self
+                .store
+                .public_schedule(
+                    tenant,
+                    booking.service_id,
+                    proposed_range(&booking, proposal.start_at)?,
+                )
+                .await?
+                .ok_or(AppError::NotFound)?;
+            schedule
+                .agenda
+                .fit(&schedule.requirements, &proposal.resource_ids)
+                .ok_or(AppError::InvalidInput("resource_ids"))?;
+        }
         let mut tx = self.store.begin(client.context()).await?;
         let booking = tx.booking(id, false).await?.ok_or(AppError::NotFound)?;
         let allocations = tx.allocations(id).await?;
@@ -255,16 +274,6 @@ impl<S: BookingStore> RescheduleService<S> {
         let resources = if proposal.resource_ids.is_empty() {
             current
         } else {
-            let range = proposed_range(&booking, proposal.start_at)?;
-            let schedule = self
-                .store
-                .public_schedule(tenant, booking.service_id, range)
-                .await?
-                .ok_or(AppError::NotFound)?;
-            schedule
-                .agenda
-                .fit(&schedule.requirements, &proposal.resource_ids)
-                .ok_or(AppError::InvalidInput("resource_ids"))?;
             proposal.resource_ids
         };
         let origin = match booking.status {
@@ -346,9 +355,13 @@ impl<S: BookingStore> RescheduleService<S> {
     }
 
     /// Solicitudes pendientes visibles para el integrante.
-    pub async fn pending(&self, principal: &Principal) -> Result<Vec<RescheduleRecord>, AppError> {
+    pub async fn pending(
+        &self,
+        principal: &Principal,
+        after: Option<uuid::Uuid>,
+    ) -> Result<Vec<RescheduleRecord>, AppError> {
         let (_, _, mut tx) = self.member_tx(principal).await?;
-        tx.pending_reschedules().await
+        tx.pending_reschedules(after).await
     }
 
     /// Carga solicitud y cita (bloqueada) con lo que el ABAC necesita saber de ambas.

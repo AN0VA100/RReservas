@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE accounts SET email_verified_at = COALESCE(email_verified_at, now()),\n                    updated_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6c9c06c6b0dd33e2ef91ea891f6016cbd4b714ada1d72a17c3d79ecaf5152bd6"
+}

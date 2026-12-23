@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE encryption_keys SET wrapped_dek = $2, kek_version = $3 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bytea",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b059a3c2c27d31c2f7eb5d1000b0405c15db0dcf339638e403ac5afcad8e523e"
+}

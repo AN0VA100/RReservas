@@ -15,7 +15,7 @@ use axum::{
 use common::*;
 use domain::{Clp, PaymentId, rbac::Role};
 use infrastructure::{
-    audit::{ChainBreak, verify_audit_chain},
+    audit::{ChainBreak, verify_all, verify_audit_chain},
     payments::mock::{MockPaymentProvider, MockWebhook},
     store::PgAuthStore,
 };
@@ -143,7 +143,7 @@ impl Fixture {
             "service_id": self.service,
             "start_at": at(hour).to_string(),
             "payment_mode": mode,
-            "consents": { "payment_non_refundable": "borrador-1" },
+            "consents": { "payment_non_refundable": "borrador-2" },
         });
         if token.is_none() {
             body["guest"] = json!({ "full_name": "Ana Secreta", "email": "ana@example.cl" });
@@ -900,5 +900,44 @@ async fn the_chain_verifier_detects_every_kind_of_corruption() {
             expected: length,
             found: length - 1
         })
+    );
+}
+
+#[tokio::test]
+async fn an_external_anchor_reveals_a_chain_rewritten_whole() {
+    let f = fixture().await;
+    f.paid(9, "deposit").await;
+    f.paid(11, "deposit").await;
+    let scope = format!("tenant:{}", f.tenant);
+    let anchors = common::storage();
+    let pass = verify_all(&f.app.runtime, anchors.as_ref()).await.unwrap();
+    assert!(pass.broken.iter().all(|(s, _)| *s != scope));
+
+    // Coherente por dentro: sin el último evento y con la cabeza corregida.
+    let last = f.count("audit_events WHERE tenant_id = $1").await;
+    tamper(
+        &f,
+        &format!("DELETE FROM audit_events WHERE scope_key = $1 AND seq_num = {last}"),
+    )
+    .await;
+    tamper(
+        &f,
+        "UPDATE audit_chain_heads h SET last_seq = e.seq_num, last_hash = e.entry_hash
+           FROM (SELECT * FROM audit_events WHERE scope_key = $1
+                  ORDER BY seq_num DESC LIMIT 1) e
+          WHERE h.scope_key = $1",
+    )
+    .await;
+    assert!(
+        verify_audit_chain(&f.app.runtime, &scope)
+            .await
+            .unwrap()
+            .is_ok()
+    );
+    let pass = verify_all(&f.app.runtime, anchors.as_ref()).await.unwrap();
+    let found = pass.broken.iter().find(|(s, _)| *s == scope);
+    assert!(
+        matches!(found, Some((_, ChainBreak::Anchor { .. }))),
+        "{found:?}"
     );
 }

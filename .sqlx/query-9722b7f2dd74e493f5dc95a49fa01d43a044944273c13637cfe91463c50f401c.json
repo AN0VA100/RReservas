@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE calendar_sync_states SET sync_token = $3, last_synced_at = now(),\n                    full_synced_at = CASE WHEN $5 THEN now() ELSE full_synced_at END\n              WHERE tenant_id = $1 AND id = $2 AND sync_token IS NOT DISTINCT FROM $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9722b7f2dd74e493f5dc95a49fa01d43a044944273c13637cfe91463c50f401c"
+}

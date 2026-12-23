@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.id FROM bookings b\n              WHERE b.tenant_id = $1 AND b.customer_id IS NULL AND b.requested_end_at < $2\n                AND (b.guest_name_enc IS NOT NULL OR b.guest_email_bidx IS NOT NULL\n                     OR b.guest_phone_bidx IS NOT NULL OR b.customer_notes_enc IS NOT NULL)\n              ORDER BY b.requested_end_at LIMIT 500",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3987ab6a124e65af0d437e5a33349f290ad3e06b00cb69dadbadb7334efb15ab"
+}

@@ -1,6 +1,9 @@
 //! Textos de los correos.
 
-use application::notifications::{Notice, Template};
+use application::{
+    notifications::{Notice, Template},
+    ports::AccountMail,
+};
 use jiff::tz::TimeZone;
 use zeroize::Zeroizing;
 
@@ -12,6 +15,44 @@ fn line(value: &str) -> String {
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
+}
+
+/// Correos de la cuenta global. El secreto va en el fragmento (`#`): el navegador no lo envía al
+/// servidor del frontend ni queda en sus registros.
+pub fn account(to: &str, kind: AccountMail, token: Option<&str>, app_url: &str) -> Email {
+    let base = app_url.trim_end_matches('/');
+    let token = token.unwrap_or_default();
+    let (subject, text) = match kind {
+        AccountMail::VerifyEmail => (
+            "Confirma tu correo",
+            format!(
+                "Para confirmar que este correo es tuyo, abre este enlace antes de 24 horas:\n\n\
+                 {base}/verify-email#{token}\n\nSi no creaste una cuenta, no lo abras.\n"
+            ),
+        ),
+        AccountMail::ResetPassword => (
+            "Restablece tu contraseña",
+            format!(
+                "Para elegir una contraseña nueva, abre este enlace antes de 30 minutos:\n\n\
+                 {base}/reset-password#{token}\n\nSe cerrarán todas tus sesiones. Si no lo \
+                 pediste, ignora este correo: tu contraseña no cambia.\n"
+            ),
+        ),
+        AccountMail::AlreadyRegistered => (
+            "Ya tienes una cuenta",
+            format!(
+                "Alguien intentó registrarse con este correo, que ya tiene una cuenta. Si fuiste \
+                 tú, inicia sesión o recupera tu contraseña:\n\n{base}/forgot-password\n\nSi no \
+                 fuiste tú, no tienes que hacer nada.\n"
+            ),
+        ),
+    };
+    Email {
+        to: Zeroizing::new(to.to_owned()),
+        subject: subject.to_owned(),
+        text: Zeroizing::new(text),
+        attachments: Vec::new(),
+    }
 }
 
 /// `None` si la zona horaria del local no existe.
@@ -71,6 +112,29 @@ pub fn render(to: &str, notice: &Notice, app_url: &str) -> Option<Email> {
             format!("Choque de calendario ({tenant})"),
             "Un evento de Google Calendar se superpone con una cita confirmada. La cita se \
              mantiene; revisa el calendario."
+                .to_owned(),
+        ),
+        Template::BookingRejected => (
+            format!("{tenant} no pudo aceptar tu solicitud"),
+            "El local no aceptó tu solicitud de hora. No se te cobró nada. Puedes pedir otra \
+             fecha cuando quieras."
+                .to_owned(),
+        ),
+        Template::AlertApprovalRequested => (
+            format!("Solicitud de hora por revisar ({tenant})"),
+            "Hay una solicitud nueva esperando tu aprobación. Si llega la hora pedida sin \
+             respuesta, se cierra sola."
+                .to_owned(),
+        ),
+        Template::AlertRescheduleRequested => (
+            format!("Piden cambiar una hora ({tenant})"),
+            "Un cliente pidió reagendar. La cita actual se mantiene hasta que lo apruebes."
+                .to_owned(),
+        ),
+        Template::AlertRefundRequested => (
+            format!("Piden la devolución de una hora anulada ({tenant})"),
+            "El cliente eligió la devolución de la hora que anuló el local. Revísala en tus \
+             reembolsos pendientes."
                 .to_owned(),
         ),
     };

@@ -191,3 +191,48 @@ impl JwtKeys {
         })
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use aws_lc_rs::hmac;
+    use base64::{
+        Engine,
+        engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    };
+    use domain::{AccountId, SessionId};
+
+    use super::*;
+
+    /// El ataque conocido: firmar con HS256 usando la clave pública como secreto.
+    #[test]
+    fn the_public_key_is_not_an_hmac_secret() {
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&aws_lc_rs::rand::SystemRandom::new()).unwrap();
+        let pem = format!(
+            "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+            STANDARD.encode(pkcs8.as_ref())
+        );
+        let keys = JwtKeys::new(pem.as_bytes(), "k".into(), "https://x.test".into(), 900).unwrap();
+        let principal = Principal {
+            account_id: AccountId::random(),
+            session_id: SessionId::random(),
+            audience: Audience::Customer,
+            account_version: 1,
+            staff: None,
+            amr: vec![AuthMethod::Pwd],
+            auth_time: Timestamp::now(),
+        };
+        let token = keys.issue(&principal).unwrap().token;
+        assert!(keys.verify(&token).is_some());
+
+        let payload = token.split('.').nth(1).unwrap();
+        for alg in ["HS256", "EdDSA"] {
+            let header = format!(r#"{{"alg":"{alg}","typ":"JWT","kid":"k"}}"#);
+            let input = format!("{}.{payload}", URL_SAFE_NO_PAD.encode(header));
+            let secret = hmac::Key::new(hmac::HMAC_SHA256, keys.public_key());
+            let mac = hmac::sign(&secret, input.as_bytes());
+            let forged = format!("{input}.{}", URL_SAFE_NO_PAD.encode(mac.as_ref()));
+            assert!(keys.verify(&forged).is_none(), "{alg}");
+        }
+    }
+}

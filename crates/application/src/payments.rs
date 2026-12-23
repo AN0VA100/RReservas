@@ -6,11 +6,11 @@ use std::sync::Arc;
 use domain::{
     BookingId, Clp, PaymentId, RefundId, ResourceId, TenantId,
     booking::{BookingEvent, BookingStatus},
-    payment::{ClientFault, PaymentEvent, PaymentStatus, RefundStatus},
+    payment::{AttemptStatus, ClientFault, PaymentEvent, PaymentStatus, RefundStatus},
     rbac::{AccessError, Actor, Permission, Target, authorize},
     types::{ActorType, RefundReason},
 };
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use crate::{
@@ -19,6 +19,7 @@ use crate::{
     booking::{around, booking_target, check_free, member_entry, member_of},
     booking_ports::*,
     onboarding::open_account,
+    outbox::{JobFailure, OutboxJob},
     payment_ports::*,
     ports::{
         Checkout, CheckoutOrder, GatewayAccount, PaymentProvider, Principal, ProviderOutcome,
@@ -35,6 +36,26 @@ pub const JOB_LATE_PAYMENT_ALERT: &str = "payment.late_slot_taken";
 /// Alerta: el proveedor informa algo que requiere revisión humana.
 pub const JOB_PAYMENT_REVIEW_ALERT: &str = "payment.needs_review";
 pub const JOB_REFUND_REQUESTED: &str = "refund.requested";
+
+/// Pregunta al proveedor por un intento sin resultado.
+pub const JOB_PAYMENT_RECONCILE: &str = "payment.reconcile";
+/// Devuelve un cargo duplicado.
+pub const JOB_REFUND_DUPLICATE: &str = "payment.refund_duplicate";
+
+/// Cuándo se consulta un intento, contado desde que se abrió. Transbank responde por el estado
+/// durante 7 días.
+const RECONCILE_AFTER: [SignedDuration; 8] = [
+    SignedDuration::from_mins(10),
+    SignedDuration::from_mins(60),
+    SignedDuration::from_hours(24),
+    SignedDuration::from_hours(48),
+    SignedDuration::from_hours(72),
+    SignedDuration::from_hours(96),
+    SignedDuration::from_hours(120),
+    SignedDuration::from_hours(144),
+];
+/// Más de esto sin respuesta y la confirmación se da por no recibida.
+const COMMIT_GRACE: SignedDuration = SignedDuration::from_mins(2);
 
 const MAX_EVENT_ID_CHARS: usize = 128;
 const MAX_NOTES_CHARS: usize = 500;
@@ -177,8 +198,8 @@ where
             .transpose()
     }
 
-    /// Abre (o reabre) el cobro de una reserva `pending_payment`. Hay un solo pago por
-    /// reserva: reintentar nunca genera un segundo cargo.
+    /// Abre (o reabre) el cobro de una reserva `pending_payment`. Hay un solo pago por reserva,
+    /// aunque puede tener varios intentos: el segundo no se confirma si el primero ya cobró.
     pub async fn checkout(&self, client: Client) -> Result<StartedCheckout, AppError> {
         let (tenant, id) = client.booking();
         let mut tx = self.store.begin(client.context()).await?;
@@ -196,10 +217,10 @@ where
             .begin(TxContext::Worker { tenant_id: tenant })
             .await?;
         let booking = tx.booking(id, true).await?.ok_or(AppError::NotFound)?;
+        let now = Timestamp::now();
         let payable = booking.status == BookingStatus::PendingPayment
-            && booking
-                .hold_expires_at
-                .is_some_and(|t| t > Timestamp::now());
+            && booking.service.start() > now
+            && booking.hold_expires_at.is_some_and(|t| t > now);
         if !payable {
             return Err(AppError::Conflict);
         }
@@ -230,6 +251,30 @@ where
                 },
             )
             .await?;
+        if let Some(token) = &checkout.token_ws {
+            // Registrado antes de entregarlo: si el proceso cae tras el cobro, se puede consultar.
+            let attempt = Uuid::new_v4();
+            let mut tx = self
+                .store
+                .begin(TxContext::Worker { tenant_id: tenant })
+                .await?;
+            tx.save_attempt(&NewAttempt {
+                id: attempt,
+                payment_id,
+                provider: self.provider.name(),
+                provider_token: token,
+                amount_clp: booking.amount_due_now_clp,
+                status: AttemptStatus::Open,
+            })
+            .await?;
+            if let Some(wait) = RECONCILE_AFTER.first() {
+                let at = Timestamp::now()
+                    .checked_add(*wait)
+                    .map_err(|_| AppError::InvalidInput("run_at"))?;
+                tx.schedule_reconcile(attempt, 0, at).await?;
+            }
+            tx.commit().await?;
+        }
         Ok(StartedCheckout {
             payment_id,
             amount_clp: booking.amount_due_now_clp,
@@ -263,15 +308,107 @@ where
         let Some(external_payment_id) = note.external_payment_id else {
             return Ok(WebhookOutcome::Ignored);
         };
+        if self.provider.commit_captures()
+            && let Some(answer) = self
+                .start_commit(tenant, &account, &external_payment_id)
+                .await?
+        {
+            return Ok(answer);
+        }
         let verified = self
             .provider
             .commit_or_verify(&account, &external_payment_id)
             .await?
             .ok_or(AppError::NotFound)?;
+        self.settle(
+            tenant,
+            &verified,
+            &note.event_id,
+            self.tools.sha256(request.body),
+        )
+        .await
+    }
+
+    /// Reserva el derecho a capturar: solo un intento propio, de una reserva impaga y sin otro
+    /// intento en curso. `Some` = no hay que confirmar nada, y esa es la respuesta.
+    async fn start_commit(
+        &self,
+        tenant: TenantId,
+        account: &GatewayAccount,
+        token: &str,
+    ) -> Result<Option<WebhookOutcome>, AppError> {
+        for retry in [false, true] {
+            let mut tx = self
+                .store
+                .begin(TxContext::Worker { tenant_id: tenant })
+                .await?;
+            let provider = self.provider.name();
+            // Lo que no se abrió aquí nunca se confirma.
+            let found = tx
+                .attempt_by_token(provider, token)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            tx.booking(found.booking_id, true).await?;
+            // Releídos con la reserva bloqueada.
+            let attempt = tx
+                .attempt_by_token(provider, token)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            match attempt.status {
+                AttemptStatus::Open | AttemptStatus::Committing => {}
+                AttemptStatus::Settled | AttemptStatus::Closed => {
+                    return Ok(Some(WebhookOutcome::Duplicate));
+                }
+                AttemptStatus::Superseded
+                | AttemptStatus::RefundPending
+                | AttemptStatus::Refunded => return Ok(Some(WebhookOutcome::Ignored)),
+            }
+            let payment = tx
+                .payment(attempt.payment_id, true)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if is_collected(payment.status) {
+                tx.set_attempt_status(attempt.id, AttemptStatus::Superseded)
+                    .await?;
+                tx.audit(&webhook_entry(
+                    tenant,
+                    "payment.attempt_superseded",
+                    payment.id,
+                ))
+                .await?;
+                tx.commit().await?;
+                return Ok(Some(WebhookOutcome::Ignored));
+            }
+            let rival = tx
+                .committing_attempt(payment.id)
+                .await?
+                .filter(|other| other.id != attempt.id);
+            let Some(rival) = rival else {
+                tx.set_attempt_status(attempt.id, AttemptStatus::Committing)
+                    .await?;
+                tx.commit().await?;
+                return Ok(None);
+            };
+            drop(tx);
+            // Otro intento quedó sin resultado: antes de cobrar este hay que saber de aquel.
+            if !retry {
+                self.reconcile_attempt(tenant, account, &rival).await?;
+            }
+        }
+        Ok(Some(WebhookOutcome::Pending))
+    }
+
+    /// Aplica lo que el proveedor afirma, una sola vez por `event_id`.
+    async fn settle(
+        &self,
+        tenant: TenantId,
+        verified: &VerifiedPayment,
+        event_id: &str,
+        payload_sha256: [u8; 32],
+    ) -> Result<WebhookOutcome, AppError> {
         if verified.outcome == ProviderOutcome::Pending {
             return Ok(WebhookOutcome::Pending);
         }
-
         let mut tx = self
             .store
             .begin(TxContext::Worker { tenant_id: tenant })
@@ -296,17 +433,207 @@ where
         let first = tx
             .claim_webhook_event(&WebhookEvent {
                 provider: self.provider.name(),
-                external_event_id: &note.event_id,
+                external_event_id: event_id,
                 payment_id: payment.id,
-                payload_sha256: self.tools.sha256(request.body),
+                payload_sha256,
             })
             .await?;
         if !first {
             return Ok(WebhookOutcome::Duplicate);
         }
-        let outcome = apply(&mut tx, tenant, booking, payment, &verified).await?;
+        let attempt = tx
+            .attempt_by_token(self.provider.name(), &verified.external_payment_id)
+            .await?;
+        let duplicate = is_duplicate(&payment, verified);
+        let outcome = apply(&mut tx, tenant, booking, payment.clone(), verified).await?;
+        if duplicate {
+            // La única devolución que no nace del local ni de un pago tardío: corrige un cobro.
+            let id = tx
+                .save_attempt(&NewAttempt {
+                    id: Uuid::new_v4(),
+                    payment_id: payment.id,
+                    provider: self.provider.name(),
+                    provider_token: &verified.external_payment_id,
+                    amount_clp: verified.amount.amount(),
+                    status: AttemptStatus::RefundPending,
+                })
+                .await?;
+            tx.enqueue(tenant, JOB_REFUND_DUPLICATE, id).await?;
+        } else if let Some(attempt) = attempt {
+            let status = match verified.outcome {
+                ProviderOutcome::Approved => AttemptStatus::Settled,
+                ProviderOutcome::Rejected | ProviderOutcome::Reversed => AttemptStatus::Closed,
+                ProviderOutcome::Pending => attempt.status,
+            };
+            tx.set_attempt_status(attempt.id, status).await?;
+        }
         tx.commit().await?;
         Ok(outcome)
+    }
+
+    // ── Conciliación ────────────────────────────────────────────────────────
+
+    /// Pregunta por un intento sin resultado. Nunca confirma: lo que el cliente no terminó de
+    /// pagar se queda sin cobrar.
+    async fn reconcile_attempt(
+        &self,
+        tenant: TenantId,
+        account: &GatewayAccount,
+        attempt: &AttemptRecord,
+    ) -> Result<(), AppError> {
+        let token = attempt.provider_token.as_str();
+        let verified = self.provider.status(account, token).await?;
+        let resolved = verified.filter(|v| match v.outcome {
+            ProviderOutcome::Pending => false,
+            // Autorizado sin que se pidiera confirmar: todavía no hay cargo que acreditar.
+            ProviderOutcome::Approved => attempt.status == AttemptStatus::Committing,
+            ProviderOutcome::Rejected | ProviderOutcome::Reversed => true,
+        });
+        if let Some(verified) = resolved {
+            self.settle(
+                tenant,
+                &verified,
+                token,
+                self.tools.sha256(token.as_bytes()),
+            )
+            .await?;
+            return Ok(());
+        }
+        let stale = attempt
+            .updated_at
+            .checked_add(COMMIT_GRACE)
+            .is_ok_and(|limit| limit <= Timestamp::now());
+        if attempt.status == AttemptStatus::Committing && stale {
+            // La confirmación no llegó al proveedor: se puede volver a intentar.
+            let mut tx = self
+                .store
+                .begin(TxContext::Worker { tenant_id: tenant })
+                .await?;
+            tx.booking(attempt.booking_id, true).await?;
+            let unchanged = tx.attempt(attempt.id).await?.is_some_and(|now| {
+                now.status == AttemptStatus::Committing && now.updated_at == attempt.updated_at
+            });
+            if unchanged {
+                tx.set_attempt_status(attempt.id, AttemptStatus::Open)
+                    .await?;
+                tx.commit().await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Trabajo `payment.reconcile`: cubre la caída entre la captura y su registro.
+    pub async fn reconcile(&self, job: &OutboxJob) -> Result<(), JobFailure> {
+        let (tenant, id) = (job.tenant_id, job.entity()?);
+        let round = job
+            .payload
+            .get("round")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|r| usize::try_from(r).ok())
+            .unwrap_or(0);
+        let unresolved =
+            |s: AttemptStatus| matches!(s, AttemptStatus::Open | AttemptStatus::Committing);
+        let Some(attempt) = self
+            .attempt(tenant, id)
+            .await?
+            .filter(|a| unresolved(a.status))
+        else {
+            return Ok(());
+        };
+        let asked = match self.gateway_account(tenant, false).await {
+            Ok(Some(account)) => self.reconcile_attempt(tenant, &account, &attempt).await,
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
+        };
+        let mut tx = self
+            .store
+            .begin(TxContext::Worker { tenant_id: tenant })
+            .await?;
+        tx.booking(attempt.booking_id, true).await?;
+        let Some(attempt) = tx.attempt(id).await?.filter(|a| unresolved(a.status)) else {
+            return Ok(());
+        };
+        match RECONCILE_AFTER.get(round + 1) {
+            // Un proveedor caído no corta la serie: se vuelve a preguntar en la siguiente.
+            Some(wait) => {
+                let at = attempt
+                    .created_at
+                    .checked_add(*wait)
+                    .map_err(|_| AppError::InvalidInput("run_at"))?;
+                let next = u32::try_from(round + 1).map_err(|_| AppError::InvalidInput("round"))?;
+                tx.schedule_reconcile(id, next, at).await?;
+            }
+            None => {
+                // Se cierra dentro del plazo en que el proveedor permite consultar.
+                tx.set_attempt_status(id, AttemptStatus::Closed).await?;
+                if asked.is_err() || attempt.status == AttemptStatus::Committing {
+                    review(&mut tx, tenant, attempt.payment_id, "payment.unreconciled").await?;
+                }
+            }
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn attempt(&self, tenant: TenantId, id: Uuid) -> Result<Option<AttemptRecord>, AppError> {
+        let mut tx = self
+            .store
+            .begin(TxContext::Worker { tenant_id: tenant })
+            .await?;
+        tx.attempt(id).await
+    }
+
+    /// Trabajo `payment.refund_duplicate`: devuelve el cargo sobrante y nada más.
+    pub async fn refund_duplicate(&self, job: &OutboxJob) -> Result<(), JobFailure> {
+        let (tenant, id) = (job.tenant_id, job.entity()?);
+        let mut tx = self
+            .store
+            .begin(TxContext::Worker { tenant_id: tenant })
+            .await?;
+        let Some(attempt) = tx
+            .attempt(id)
+            .await?
+            .filter(|a| a.status == AttemptStatus::RefundPending)
+        else {
+            return Ok(());
+        };
+        let payment = tx.payment(attempt.payment_id, false).await?;
+        drop(tx);
+        // El cargo que sí pagó la reserva es intocable por esta vía.
+        if payment.is_none_or(|p| {
+            p.external_payment_id.as_deref() == Some(attempt.provider_token.as_str())
+                || p.external_payment_id.is_none()
+        }) {
+            return Err(JobFailure {
+                code: "not_a_duplicate".to_owned(),
+                permanent: true,
+            });
+        }
+        let account = self
+            .gateway_account(tenant, false)
+            .await?
+            .ok_or(AppError::Conflict)?;
+        self.provider
+            .refund(
+                &account,
+                &attempt.provider_token,
+                Clp::new(attempt.amount_clp).map_err(AppError::from)?,
+                &format!("duplicate:{id}"),
+            )
+            .await?;
+        let mut tx = self
+            .store
+            .begin(TxContext::Worker { tenant_id: tenant })
+            .await?;
+        tx.set_attempt_status(id, AttemptStatus::Refunded).await?;
+        tx.audit(&webhook_entry(
+            tenant,
+            "payment.duplicate_refunded",
+            attempt.payment_id,
+        ))
+        .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     // ── Faltas y anulaciones ────────────────────────────────────────────────
@@ -478,16 +805,21 @@ where
     pub async fn list_payments(
         &self,
         principal: &Principal,
+        after: Option<Uuid>,
     ) -> Result<Vec<PaymentRecord>, AppError> {
         let (staff, actor, mut tx) = self.member_tx(principal).await?;
         authorize(&actor, Permission::PaymentRead, &tenant_target(staff))?;
-        tx.payments().await
+        tx.payments(after).await
     }
 
-    pub async fn list_refunds(&self, principal: &Principal) -> Result<Vec<RefundView>, AppError> {
+    pub async fn list_refunds(
+        &self,
+        principal: &Principal,
+        after: Option<Uuid>,
+    ) -> Result<Vec<RefundView>, AppError> {
         let (staff, actor, mut tx) = self.member_tx(principal).await?;
         authorize(&actor, Permission::PaymentRead, &tenant_target(staff))?;
-        tx.refunds().await
+        tx.refunds(after).await
     }
 
     /// El local declara que ya devolvió el dinero.
@@ -557,6 +889,23 @@ fn tenant_target(staff: StaffContext) -> Target {
     }
 }
 
+/// Ya se cobró: cualquier otro cargo aprobado sobra.
+fn is_collected(status: PaymentStatus) -> bool {
+    match status {
+        PaymentStatus::Initiated | PaymentStatus::Failed => false,
+        PaymentStatus::Paid
+        | PaymentStatus::Forfeited
+        | PaymentStatus::PartiallyRefunded
+        | PaymentStatus::Refunded => true,
+    }
+}
+
+fn is_duplicate(payment: &PaymentRecord, verified: &VerifiedPayment) -> bool {
+    verified.outcome == ProviderOutcome::Approved
+        && is_collected(payment.status)
+        && payment.external_payment_id.as_deref() != Some(verified.external_payment_id.as_str())
+}
+
 /// Efecto de un resultado verificado, con reserva y pago bloqueados.
 async fn apply<X: PaymentTx + Send>(
     tx: &mut X,
@@ -584,22 +933,16 @@ async fn apply<X: PaymentTx + Send>(
         }
         ProviderOutcome::Approved => {}
     }
+    if is_duplicate(&payment, verified) {
+        review(tx, tenant, payment.id, "payment.duplicate_charge").await?;
+        return Ok(WebhookOutcome::Ignored);
+    }
+    if is_collected(payment.status) {
+        return Ok(WebhookOutcome::Ignored);
+    }
     if verified.amount.amount() != payment.amount_clp {
         review(tx, tenant, payment.id, "payment.amount_mismatch").await?;
         return Ok(WebhookOutcome::Ignored);
-    }
-    match payment.status {
-        PaymentStatus::Initiated | PaymentStatus::Failed => {}
-        PaymentStatus::Paid
-        | PaymentStatus::Forfeited
-        | PaymentStatus::PartiallyRefunded
-        | PaymentStatus::Refunded => {
-            // Otro cargo aprobado sobre un pago ya cobrado.
-            if payment.external_payment_id.as_deref() != Some(external) {
-                review(tx, tenant, payment.id, "payment.duplicate_charge").await?;
-            }
-            return Ok(WebhookOutcome::Ignored);
-        }
     }
     let paid = payment.status.apply(PaymentEvent::Confirmed)?;
 

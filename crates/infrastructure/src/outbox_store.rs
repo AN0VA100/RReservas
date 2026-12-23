@@ -9,7 +9,7 @@ use application::{
 use domain::TenantId;
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
-use sqlx::PgPool;
+use sqlx::{Acquire, PgPool};
 use uuid::Uuid;
 
 use crate::{
@@ -200,25 +200,44 @@ impl OutboxStore for PgOutboxStore {
     }
 }
 
-/// `INSERT ... ON CONFLICT (dedupe_key) DO NOTHING` dentro de una transacción ajena.
+/// Encola una sola vez dentro de una transacción ajena; `false` si ya estaba.
 pub(crate) async fn insert_once(
     conn: &mut sqlx::PgConnection,
     tenant: TenantId,
     job: &NewJob,
 ) -> Result<bool, AppError> {
-    let done = sqlx::query!(
+    enqueue(conn, Some(tenant), job).await.map_err(app_error)
+}
+
+/// Con un punto de retorno en vez de `ON CONFLICT`: este exige poder leer la cola, y quien
+/// encola (un cliente, un invitado o el registro) no puede.
+pub(crate) async fn enqueue(
+    conn: &mut sqlx::PgConnection,
+    tenant: Option<TenantId>,
+    job: &NewJob,
+) -> Result<bool, sqlx::Error> {
+    let mut savepoint = conn.begin().await?;
+    let inserted = sqlx::query!(
         "INSERT INTO outbox_jobs (id, tenant_id, job_type, dedupe_key, payload, status, run_at)
-         VALUES ($1, $2, $3, $4, $5, 'pending', COALESCE($6, now()))
-         ON CONFLICT (dedupe_key) DO NOTHING",
+         VALUES ($1, $2, $3, $4, $5, 'pending', COALESCE($6, now()))",
         Uuid::new_v4(),
-        tenant.as_uuid(),
+        tenant.map(TenantId::as_uuid),
         job.job_type,
         job.dedupe_key,
         job.payload,
         job.run_at.map(ToSqlx::to_sqlx) as _,
     )
-    .execute(conn)
-    .await
-    .map_err(app_error)?;
-    Ok(done.rows_affected() == 1)
+    .execute(&mut *savepoint)
+    .await;
+    match inserted {
+        Ok(_) => {
+            savepoint.commit().await?;
+            Ok(true)
+        }
+        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
+            savepoint.rollback().await?;
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
 }

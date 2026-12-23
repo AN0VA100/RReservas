@@ -7,7 +7,7 @@ use utoipa::{
 
 use crate::routes::{
     admin_bookings, admin_catalog, admin_finance, attachments, auth, break_glass, calendars,
-    directory, manage, me, onboarding, privacy, public, system, webhooks, whatsapp,
+    directory, manage, me, onboarding, oversight, privacy, public, system, webhooks, whatsapp,
 };
 
 struct Bearer;
@@ -33,6 +33,12 @@ impl Modify for Bearer {
 #[openapi(
     paths(
         auth::register,
+        auth::verify_email,
+        auth::resend_verification,
+        auth::forgot_password,
+        auth::reset_password,
+        auth::change_password,
+        auth::revoke_all_sessions,
         auth::login,
         auth::logout,
         auth::refresh,
@@ -48,6 +54,12 @@ impl Modify for Bearer {
         break_glass::platform_revoke,
         break_glass::owner_create,
         break_glass::owner_revoke,
+        oversight::audit_events,
+        oversight::platform_audit_events,
+        oversight::suspend,
+        oversight::platform_bookings,
+        oversight::platform_booking,
+        oversight::platform_notes,
         directory::search,
         directory::tenant,
         onboarding::create_tenant,

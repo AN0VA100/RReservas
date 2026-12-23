@@ -104,7 +104,7 @@ pub trait WhatsAppProvider: Send + Sync + 'static {
     ) -> impl Future<Output = Result<(), MailError>> + Send;
 }
 
-/// Conversación con un número en el número central. Sin PII fuera de `phone_enc`.
+/// Conversación con un número en el número central. Sin PII: el número solo queda como índice ciego.
 pub struct Session {
     pub id: Uuid,
     pub phone_bidx: [u8; 32],
@@ -117,17 +117,18 @@ pub struct NewSession {
     pub session: Session,
     /// Solo se usan si la conversación es nueva.
     pub key: WrappedKey,
-    pub phone_enc: Vec<u8>,
     pub last_message_id: String,
 }
 
 pub trait WhatsAppStore: Send + Sync + 'static {
-    /// `false` si ese `wamid` ya se recibió.
+    /// `false` si ese `wamid` ya se procesó, o se está procesando.
     fn claim_event(
         &self,
         wamid: &str,
         expires_at: Timestamp,
     ) -> impl Future<Output = StoreResult<bool>> + Send;
+    /// Procesado: un reintento de Meta ya no lo repite.
+    fn finish_event(&self, wamid: &str) -> impl Future<Output = StoreResult<()>> + Send;
     /// Permite que Meta reintente un mensaje cuyo proceso falló.
     fn release_event(&self, wamid: &str) -> impl Future<Output = StoreResult<()>> + Send;
     fn session(
@@ -419,6 +420,7 @@ where
                 return Err(error);
             }
         };
+        self.store.finish_event(&inbound.wamid).await?;
         let mut failed_sends = 0;
         for reply in &replies {
             let sent = self
@@ -469,11 +471,6 @@ where
         let key = self
             .tools
             .new_data_key(KeyScope::GuestBooking, session_id)?;
-        let phone_enc = self.tools.encrypt(
-            &key,
-            &format!("whatsapp_sessions.phone_e164_enc:{session_id}"),
-            phone.as_str().as_bytes(),
-        )?;
         self.store
             .save_session(&NewSession {
                 session: Session {
@@ -487,7 +484,6 @@ where
                         .map_err(|_| AppError::InvalidInput("fecha"))?,
                 },
                 key,
-                phone_enc,
                 last_message_id: inbound.wamid.clone(),
             })
             .await?;
@@ -1345,9 +1341,16 @@ fn wording(template: Template) -> Option<(&'static str, &'static str)> {
             "reagendamiento_rechazado",
             "El local no aprobó el cambio. Tu reserva sigue como estaba.",
         ),
+        Template::BookingRejected => (
+            "solicitud_rechazada",
+            "El local no pudo aceptar tu solicitud de hora. No se te cobró nada.",
+        ),
         Template::AlertLatePayment
         | Template::AlertPaymentReview
-        | Template::AlertCalendarConflict => return None,
+        | Template::AlertCalendarConflict
+        | Template::AlertApprovalRequested
+        | Template::AlertRescheduleRequested
+        | Template::AlertRefundRequested => return None,
     })
 }
 

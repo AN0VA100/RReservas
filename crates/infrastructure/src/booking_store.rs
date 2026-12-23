@@ -1,6 +1,11 @@
 //! [`BookingStore`] sobre PostgreSQL. Solo SQL: las decisiones viven en `application`.
 
-use application::{AppError, InfraError, audit::AuditEntry, booking_ports::*, ports::WrappedKey};
+use application::{
+    AppError, InfraError,
+    audit::{AuditEntry, AuditMetadata},
+    booking_ports::*,
+    ports::WrappedKey,
+};
 use domain::{
     AddonId, BookingId, CustomerId, EncryptionKeyId, MemberId, RescheduleRequestId, ResourceId,
     ServiceId, TenantId,
@@ -8,7 +13,7 @@ use domain::{
     money::{Clp, DepositRule},
     reschedule::RescheduleRequestStatus,
     slots::{AvailabilityRule, Buffers, TimeRange},
-    types::KeyScope,
+    types::{ActorType, KeyScope, PrivacyPurpose},
 };
 use jiff::{Timestamp, civil::Date};
 use jiff_sqlx::ToSqlx;
@@ -35,6 +40,9 @@ pub struct PgBookingTx {
     pub(crate) tx: ScopedTx,
     /// Ausente en el contexto de cliente global, que abarca varios locales.
     tenant: Option<TenantId>,
+    /// Vencidas en esta transacción. Se auditan al confirmar: la cadena se bloquea al final,
+    /// después de los recursos, para no cruzar bloqueos con otra reserva.
+    expired: Vec<Uuid>,
 }
 
 pub(crate) fn corrupt(what: &str) -> AppError {
@@ -226,13 +234,29 @@ impl BookingStore for PgBookingStore {
                 None,
             ),
             TxContext::Worker { tenant_id } => (Scope::Worker { tenant_id }, Some(tenant_id)),
+            TxContext::BreakGlass {
+                account_id,
+                tenant_id,
+                grant_id,
+            } => (
+                Scope::BreakGlass {
+                    account_id,
+                    tenant_id,
+                    grant_id,
+                },
+                Some(tenant_id),
+            ),
             TxContext::System => (Scope::System, None),
             TxContext::Platform { account_id } => (Scope::Platform { account_id }, None),
         };
         let tx = ScopedTx::begin(&self.pool, scope)
             .await
             .map_err(app_error)?;
-        Ok(PgBookingTx { tx, tenant })
+        Ok(PgBookingTx {
+            tx,
+            tenant,
+            expired: Vec::new(),
+        })
     }
 
     async fn public_tenant(&self, slug: &str) -> Result<Option<TenantId>, AppError> {
@@ -327,7 +351,7 @@ impl BookingStore for PgBookingStore {
         let resources = sqlx::query!(
             r#"SELECT id AS "id!", resource_type AS "resource_type!",
                       allocation_mode AS "allocation_mode!", max_capacity AS "max_capacity!",
-                      assigned_member_id, is_active AS "is_active!"
+                      NULL::uuid AS assigned_member_id, true AS "is_active!"
                  FROM public_agenda_resources($1)"#,
             tenant_id,
         )
@@ -507,7 +531,20 @@ impl BookingStore for PgBookingStore {
 }
 
 impl BookingTx for PgBookingTx {
-    async fn commit(self) -> Result<(), AppError> {
+    async fn commit(mut self) -> Result<(), AppError> {
+        for booking in std::mem::take(&mut self.expired) {
+            let entry = AuditEntry {
+                tenant_id: self.tenant,
+                actor_type: ActorType::System,
+                actor_id: None,
+                break_glass_grant_id: None,
+                action: "booking.expire",
+                resource_type: "booking",
+                resource_id: Some(booking),
+                metadata: AuditMetadata::default(),
+            };
+            self.audit(&entry).await?;
+        }
         self.tx.commit().await.map_err(app_error)
     }
 
@@ -593,12 +630,31 @@ impl BookingTx for PgBookingTx {
         .collect()
     }
 
+    async fn active_requirements(&mut self) -> Result<Vec<(ServiceId, Requirement)>, AppError> {
+        let tenant = self.tenant()?;
+        sqlx::query!(
+            "SELECT q.service_id, q.resource_type, q.resource_id, q.quantity
+               FROM service_resource_requirements q
+               JOIN services s ON s.tenant_id = q.tenant_id AND s.id = q.service_id
+              WHERE q.tenant_id = $1 AND s.is_active",
+            tenant,
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(app_error)?
+        .into_iter()
+        .map(|r| Ok((ServiceId::from_uuid(r.service_id), requirement!(r)?)))
+        .collect()
+    }
+
     async fn expire_stale_holds(&mut self) -> Result<u32, AppError> {
-        let count = sqlx::query_scalar!(r#"SELECT app.expire_stale_holds() AS "count!""#)
-            .fetch_one(&mut *self.tx)
+        let ids = sqlx::query_scalar!(r#"SELECT app.expire_stale_holds() AS "id!""#)
+            .fetch_all(&mut *self.tx)
             .await
             .map_err(app_error)?;
-        unsigned(count)
+        let count = u32::try_from(ids.len()).map_err(|_| corrupt("integer"))?;
+        self.expired.extend(ids);
+        Ok(count)
     }
 
     async fn lock_resources(&mut self, ids: &[ResourceId]) -> Result<(), AppError> {
@@ -1013,7 +1069,11 @@ impl BookingTx for PgBookingTx {
         .transpose()
     }
 
-    async fn bookings(&mut self, window: TimeRange) -> Result<Vec<BookingRecord>, AppError> {
+    async fn bookings(
+        &mut self,
+        window: TimeRange,
+        after: Option<BookingId>,
+    ) -> Result<Vec<BookingRecord>, AppError> {
         let tenant = self.tenant()?;
         sqlx::query!(
             r#"SELECT id, tenant_id, customer_id, service_id, status,
@@ -1023,10 +1083,13 @@ impl BookingTx for PgBookingTx {
                       total_price_clp, amount_due_now_clp
                  FROM bookings
                 WHERE tenant_id = $1 AND requested_end_at > $2 AND requested_start_at < $3
+                  AND ($4::uuid IS NULL OR (requested_start_at, id) >
+                       (SELECT p.requested_start_at, p.id FROM bookings p WHERE p.id = $4))
                 ORDER BY requested_start_at, id LIMIT 500"#,
             tenant,
             window.start().to_sqlx() as _,
             window.end().to_sqlx() as _,
+            after.map(BookingId::as_uuid),
         )
         .fetch_all(&mut *self.tx)
         .await
@@ -1165,7 +1228,10 @@ impl BookingTx for PgBookingTx {
         .transpose()
     }
 
-    async fn pending_reschedules(&mut self) -> Result<Vec<RescheduleRecord>, AppError> {
+    async fn pending_reschedules(
+        &mut self,
+        after: Option<Uuid>,
+    ) -> Result<Vec<RescheduleRecord>, AppError> {
         let tenant = self.tenant()?;
         sqlx::query!(
             r#"SELECT id, booking_id, origin, proposed_resource_ids, status,
@@ -1173,8 +1239,11 @@ impl BookingTx for PgBookingTx {
                       proposed_end_at AS "ends_at: jiff_sqlx::Timestamp"
                  FROM reschedule_requests
                 WHERE tenant_id = $1 AND status = 'pending'
+                  AND ($2::uuid IS NULL OR (created_at, id) >
+                       (SELECT p.created_at, p.id FROM reschedule_requests p WHERE p.id = $2))
                 ORDER BY created_at, id LIMIT 500"#,
             tenant,
+            after,
         )
         .fetch_all(&mut *self.tx)
         .await
@@ -1250,6 +1319,25 @@ impl BookingTx for PgBookingTx {
         Ok(done.rows_affected())
     }
 
+    async fn has_booking_consent(
+        &mut self,
+        booking: BookingId,
+        purpose: PrivacyPurpose,
+    ) -> Result<bool, AppError> {
+        sqlx::query_scalar!(
+            r#"SELECT EXISTS (
+                   SELECT 1 FROM privacy_consents c
+                    WHERE c.booking_id = $1 AND c.purpose = $2 AND c.granted
+                      AND NOT EXISTS (SELECT 1 FROM privacy_consents r
+                                       WHERE r.supersedes_id = c.id)) AS "granted!""#,
+            booking.as_uuid(),
+            purpose.as_str(),
+        )
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(app_error)
+    }
+
     async fn sensitive_notes(&mut self, booking: BookingId) -> Result<Vec<SealedNote>, AppError> {
         sqlx::query!(
             r#"SELECT n.id, n.content_enc AS "content_enc!", k.id AS key_id, k.scope_type,
@@ -1268,7 +1356,7 @@ impl BookingTx for PgBookingTx {
                 id: r.id,
                 key: WrappedKey {
                     id: EncryptionKeyId::from_uuid(r.key_id),
-                    scope: scope_of_key(r.scope_type.as_deref())?,
+                    scope: scope_of_key(Some(r.scope_type.as_str()))?,
                     scope_id: r.scope_id,
                     kek_version: r.kek_version,
                     algorithm: r.algorithm,
@@ -1444,7 +1532,7 @@ async fn linked_key(
     .map(|r| {
         Ok(WrappedKey {
             id: EncryptionKeyId::from_uuid(r.id),
-            scope: scope_of_key(r.scope_type.as_deref())?,
+            scope: scope_of_key(Some(r.scope_type.as_str()))?,
             scope_id: r.scope_id,
             kek_version: r.kek_version,
             algorithm: r.algorithm,

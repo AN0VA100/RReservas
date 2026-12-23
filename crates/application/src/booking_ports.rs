@@ -4,8 +4,8 @@
 use std::future::Future;
 
 use domain::{
-    AccountId, AddonId, BookingId, CustomerId, MemberId, RescheduleRequestId, ResourceId,
-    ServiceId, TenantId,
+    AccountId, AddonId, BookingId, BreakGlassGrantId, CustomerId, MemberId, RescheduleRequestId,
+    ResourceId, ServiceId, TenantId,
     agenda::{Agenda, Requirement},
     booking::BookingStatus,
     money::DepositRule,
@@ -52,6 +52,12 @@ pub enum TxContext {
     System,
     Platform {
         account_id: AccountId,
+    },
+    /// Solo lectura, con una concesión vigente ya auditada.
+    BreakGlass {
+        account_id: AccountId,
+        tenant_id: TenantId,
+        grant_id: BreakGlassGrantId,
     },
 }
 
@@ -318,6 +324,11 @@ pub trait BookingTx {
         service: ServiceId,
     ) -> impl Future<Output = StoreResult<Vec<Requirement>>> + Send;
 
+    /// Los de todos los servicios activos, en una sola consulta.
+    fn active_requirements(
+        &mut self,
+    ) -> impl Future<Output = StoreResult<Vec<(ServiceId, Requirement)>>> + Send;
+
     /// Vence los holds `pending_payment` del local; devuelve cuántos.
     fn expire_stale_holds(&mut self) -> impl Future<Output = StoreResult<u32>> + Send;
     /// `SELECT ... FOR UPDATE` en orden de `resource_id`: serializa a quienes compiten.
@@ -396,9 +407,11 @@ pub trait BookingTx {
         id: BookingId,
         for_update: bool,
     ) -> impl Future<Output = StoreResult<Option<BookingRecord>>> + Send;
+    /// Página de reservas de la ventana, posteriores a `after`.
     fn bookings(
         &mut self,
         window: TimeRange,
+        after: Option<BookingId>,
     ) -> impl Future<Output = StoreResult<Vec<BookingRecord>>> + Send;
     fn allocations(
         &mut self,
@@ -432,6 +445,7 @@ pub trait BookingTx {
     ) -> impl Future<Output = StoreResult<Option<RescheduleRecord>>> + Send;
     fn pending_reschedules(
         &mut self,
+        after: Option<Uuid>,
     ) -> impl Future<Output = StoreResult<Vec<RescheduleRecord>>> + Send;
     fn insert_reschedule(
         &mut self,
@@ -446,6 +460,12 @@ pub trait BookingTx {
     ) -> impl Future<Output = StoreResult<bool>> + Send;
     fn expire_reschedules(&mut self) -> impl Future<Output = StoreResult<u64>> + Send;
 
+    /// Hay un consentimiento otorgado y no revocado para la reserva.
+    fn has_booking_consent(
+        &mut self,
+        booking: BookingId,
+        purpose: PrivacyPurpose,
+    ) -> impl Future<Output = StoreResult<bool>> + Send;
     fn sensitive_notes(
         &mut self,
         booking: BookingId,

@@ -55,6 +55,10 @@ templates!(
     AlertLatePayment => "alert_late_payment",
     AlertPaymentReview => "alert_payment_review",
     AlertCalendarConflict => "alert_calendar_conflict",
+    BookingRejected => "booking_rejected",
+    AlertApprovalRequested => "alert_approval_requested",
+    AlertRescheduleRequested => "alert_reschedule_requested",
+    AlertRefundRequested => "alert_refund_requested",
 );
 
 impl Template {
@@ -63,7 +67,12 @@ impl Template {
     pub fn is_alert(self) -> bool {
         matches!(
             self,
-            Self::AlertLatePayment | Self::AlertPaymentReview | Self::AlertCalendarConflict
+            Self::AlertLatePayment
+                | Self::AlertPaymentReview
+                | Self::AlertCalendarConflict
+                | Self::AlertApprovalRequested
+                | Self::AlertRescheduleRequested
+                | Self::AlertRefundRequested
         )
     }
 
@@ -77,10 +86,14 @@ impl Template {
             }
             Self::CancelledByTenant => status == S::CancelledByTenant,
             Self::LatePayment => status == S::ExpiredRefundRequired,
+            Self::BookingRejected => status == S::Rejected,
+            Self::AlertApprovalRequested => status == S::PendingApproval,
             Self::RescheduleRejected
             | Self::AlertLatePayment
             | Self::AlertPaymentReview
-            | Self::AlertCalendarConflict => true,
+            | Self::AlertCalendarConflict
+            | Self::AlertRescheduleRequested
+            | Self::AlertRefundRequested => true,
         }
     }
 }
