@@ -29,7 +29,7 @@ sha2 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "macros", "json"] }
 subtle = "2"
 thiserror = "2"
-tokio = { version = "1", features = ["rt", "sync", "macros", "time", "fs", "io-util"] }
+tokio = { version = "1", features = ["rt", "sync", "macros", "time", "fs", "io-util", "net"] }
 totp-rs = { version = "6", default-features = false, features = ["std", "otpauth", "zeroize"] }
 url = "2"
 uuid = "1"

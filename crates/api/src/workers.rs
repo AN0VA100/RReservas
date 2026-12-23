@@ -1,5 +1,6 @@
 //! Tareas en segundo plano del mismo binario.
 
+use crate::http::Limiters;
 use std::time::Duration;
 
 use application::{availability::AvailabilityProjector, expiry::HoldExpiry};
@@ -87,6 +88,17 @@ pub fn spawn_retention(privacy: Privacy, every: Duration) -> JoinHandle<()> {
                 ),
                 Err(error) => tracing::error!(%error, "retention falló"),
             }
+        }
+    })
+}
+
+/// Libera la memoria de los límites de peticiones.
+pub fn spawn_limiter_cleanup(limiters: Limiters) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            ticker.tick().await;
+            limiters.retain_recent();
         }
     })
 }

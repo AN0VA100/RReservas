@@ -1,7 +1,5 @@
 //! Disponibilidad del directorio y alta de reservas (invitado o cliente global).
 
-use std::net::{IpAddr, SocketAddr};
-
 use application::{
     AppError,
     booking::{
@@ -11,7 +9,7 @@ use application::{
 };
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, Path, Query, State},
+    extract::{Path, Query, State},
     http::{Extensions, HeaderMap, StatusCode, header},
     routing::{get, post},
 };
@@ -24,13 +22,16 @@ use zeroize::Zeroizing;
 use crate::{
     SharedState,
     error::{ApiError, Body, ErrorBody},
+    http::client_ip,
     routes::dto::{instant, parse},
 };
 
-pub fn router() -> Router<SharedState> {
-    Router::new()
-        .route("/directory/tenants/{slug}/availability", get(availability))
-        .route("/tenants/{slug}/bookings", post(create_booking))
+pub fn directory() -> Router<SharedState> {
+    Router::new().route("/directory/tenants/{slug}/availability", get(availability))
+}
+
+pub fn bookings() -> Router<SharedState> {
+    Router::new().route("/tenants/{slug}/bookings", post(create_booking))
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -180,17 +181,6 @@ pub struct BookingCreatedResponse {
     manage_token: String,
 }
 
-/// La cabecera `X-Forwarded-For` solo se cree si llega del proxy local.
-fn client_ip(extensions: &Extensions, headers: &HeaderMap) -> Option<String> {
-    let peer = extensions.get::<ConnectInfo<SocketAddr>>()?.0.ip();
-    let forwarded = peer
-        .is_loopback()
-        .then(|| headers.get("x-forwarded-for")?.to_str().ok())
-        .flatten()
-        .and_then(|v| v.rsplit(',').next()?.trim().parse::<IpAddr>().ok());
-    Some(forwarded.unwrap_or(peer).to_string())
-}
-
 #[utoipa::path(post, path = "/api/v1/tenants/{slug}/bookings", request_body = BookingBody,
     params(("slug" = String, Path), ("Idempotency-Key" = String, Header)),
     security((), ("bearer" = [])),
@@ -249,7 +239,7 @@ pub async fn create_booking(
         },
         idempotency_key,
         meta: ClientMeta {
-            ip: client_ip(&extensions, &headers),
+            ip: client_ip(&extensions, &headers).map(|ip| ip.to_string()),
             user_agent: headers
                 .get(header::USER_AGENT)
                 .and_then(|v| v.to_str().ok())

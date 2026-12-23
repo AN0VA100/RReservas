@@ -12,7 +12,11 @@ use infrastructure::{
     jwt::JwtKeys,
     passkey::PasskeyEngine,
     password::{Argon2Hasher, Argon2Settings},
-    payments::mock::MockPaymentProvider,
+    payments::{
+        Gateway,
+        mercadopago::{MercadoPagoCheckoutPro, MercadoPagoUrls},
+        mock::MockPaymentProvider,
+    },
     storage::{LocalStorageProvider, S3Settings, S3StorageProvider, Storage},
     store::PgAuthStore,
     toolkit::CryptoToolkit,
@@ -22,7 +26,7 @@ use sqlx::postgres::PgPoolOptions;
 use thiserror::Error;
 use zeroize::Zeroizing;
 
-use crate::{AppState, SharedState};
+use crate::{AppState, SharedState, http::HttpSettings};
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -130,11 +134,37 @@ fn envelope() -> Result<EnvelopeCrypto, ConfigError> {
     Ok(crypto)
 }
 
-/// Sin secreto configurado se usa uno aleatorio: nadie puede firmar avisos desde fuera.
-fn payment_provider() -> Result<MockPaymentProvider, ConfigError> {
-    if optional("PAYMENT_PROVIDER", "mock".to_owned())? != "mock" {
-        return Err(ConfigError::Invalid("PAYMENT_PROVIDER"));
+fn payment_provider() -> Result<Gateway, ConfigError> {
+    match optional("PAYMENT_PROVIDER", "mock".to_owned())?.as_str() {
+        "mock" => mock_provider(),
+        "mercadopago" => {
+            let api_base = required("PUBLIC_API_URL")?;
+            https_url(&api_base, "PUBLIC_API_URL")?;
+            let return_url = optional("PAYMENT_RETURN_URL", String::new())?;
+            if !return_url.is_empty() {
+                https_url(&return_url, "PAYMENT_RETURN_URL")?;
+            }
+            MercadoPagoCheckoutPro::new(MercadoPagoUrls {
+                api_base,
+                return_url: (!return_url.is_empty()).then_some(return_url),
+            })
+            .map(Gateway::from)
+            .map_err(|_| ConfigError::Invalid("PAYMENT_PROVIDER"))
+        }
+        _ => Err(ConfigError::Invalid("PAYMENT_PROVIDER")),
     }
+}
+
+fn https_url(value: &str, name: &'static str) -> Result<(), ConfigError> {
+    url::Url::parse(value)
+        .ok()
+        .filter(|u| u.scheme() == "https" && u.host_str().is_some())
+        .map(|_| ())
+        .ok_or(ConfigError::Invalid(name))
+}
+
+/// Sin secreto configurado se usa uno aleatorio: nadie puede firmar avisos desde fuera.
+fn mock_provider() -> Result<Gateway, ConfigError> {
     let secret = match env::var("MOCK_WEBHOOK_SECRET") {
         Ok(v) if v.len() >= 32 => Zeroizing::new(v.into_bytes()),
         Ok(v) if !v.is_empty() => return Err(ConfigError::Invalid("MOCK_WEBHOOK_SECRET")),
@@ -144,7 +174,7 @@ fn payment_provider() -> Result<MockPaymentProvider, ConfigError> {
                 .to_vec(),
         ),
     };
-    Ok(MockPaymentProvider::new(secret))
+    Ok(Arc::new(MockPaymentProvider::new(secret)).into())
 }
 
 fn host_of(url: &str) -> Option<String> {
@@ -289,10 +319,14 @@ impl Config {
             SignedDuration::from_hours(refresh_days * 24),
             documents()?,
             allowed_origins.clone(),
-            Arc::new(payment_provider()?),
+            payment_provider()?,
             Arc::clone(&files),
         );
         state.privacy = state.privacy.with_response_days(response_days);
+        state = state.with_http(HttpSettings {
+            openapi_enabled: optional("OPENAPI_ENABLED", false)?,
+            ..HttpSettings::default()
+        });
         let interval: u64 = optional("HOLD_EXPIRY_INTERVAL_SECS", 30)?;
         if !(1..=3600).contains(&interval) {
             return Err(ConfigError::Invalid("HOLD_EXPIRY_INTERVAL_SECS"));

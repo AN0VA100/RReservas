@@ -32,6 +32,12 @@ pub fn router() -> Router<SharedState> {
         .route(&format!("{one}/cancel"), post(cancel))
         .route(&format!("{one}/refund"), post(refund))
         .route(&format!("{one}/payment"), post(payment))
+}
+
+/// Aparte para llevar su propio límite de peticiones.
+pub fn reschedules() -> Router<SharedState> {
+    let one = "/bookings/{bid}";
+    Router::new()
         .route(
             &format!("{one}/reschedule-requests"),
             post(request_reschedule),

@@ -18,10 +18,11 @@ use crate::{
     audit::{AuditEntry, AuditMetadata},
     booking::{around, booking_target, check_free, member_entry, member_of},
     booking_ports::*,
+    onboarding::open_account,
     payment_ports::*,
     ports::{
-        Checkout, CheckoutOrder, PaymentProvider, Principal, ProviderOutcome, StaffContext,
-        Toolkit, VerifiedPayment,
+        Checkout, CheckoutOrder, GatewayAccount, PaymentProvider, Principal, ProviderOutcome,
+        StaffContext, Toolkit, VerifiedPayment, WebhookRequest,
     },
     reschedule::Client,
 };
@@ -154,6 +155,28 @@ where
 
     // ── Cobro ───────────────────────────────────────────────────────────────
 
+    /// Cuenta del local en el proveedor activo. `None` si no la configuró (o, con
+    /// `verified_only`, si aún no está verificada).
+    async fn gateway_account(
+        &self,
+        tenant: TenantId,
+        verified_only: bool,
+    ) -> Result<Option<GatewayAccount>, AppError> {
+        if !self.provider.requires_account() {
+            return Ok(Some(GatewayAccount::default()));
+        }
+        // La transacción se cierra aquí: nunca se llama al proveedor con ella abierta.
+        let mut tx = self
+            .store
+            .begin(TxContext::Worker { tenant_id: tenant })
+            .await?;
+        tx.gateway_integration(self.provider.name())
+            .await?
+            .filter(|(_, verified)| *verified || !verified_only)
+            .map(|(stored, _)| open_account(self.tools.as_ref(), &stored))
+            .transpose()
+    }
+
     /// Abre (o reabre) el cobro de una reserva `pending_payment`. Hay un solo pago por
     /// reserva: reintentar nunca genera un segundo cargo.
     pub async fn checkout(&self, client: Client) -> Result<StartedCheckout, AppError> {
@@ -161,6 +184,11 @@ where
         let mut tx = self.store.begin(client.context()).await?;
         own_booking(&mut tx, client, Permission::BookingSelfRead, false).await?;
         drop(tx);
+
+        let account = self
+            .gateway_account(tenant, true)
+            .await?
+            .ok_or(AppError::Conflict)?;
 
         // El cliente nunca escribe pagos: lo hace el sistema, ya comprobada la propiedad.
         let mut tx = self
@@ -176,6 +204,10 @@ where
             return Err(AppError::Conflict);
         }
         let payment_id = match tx.payments_of(id).await?.first() {
+            // Un pago abierto con otro proveedor no se puede cobrar con este.
+            Some(existing) if existing.provider != self.provider.name() => {
+                return Err(AppError::Conflict);
+            }
             Some(existing) => existing.id,
             None => {
                 let fresh = PaymentId::random();
@@ -187,11 +219,16 @@ where
 
         let checkout = self
             .provider
-            .create_checkout(CheckoutOrder {
-                tenant_id: tenant,
-                reference: payment_id,
-                amount: Clp::new(booking.amount_due_now_clp)?,
-            })
+            .create_checkout(
+                &account,
+                CheckoutOrder {
+                    tenant_id: tenant,
+                    reference: payment_id,
+                    booking_id: id,
+                    amount: Clp::new(booking.amount_due_now_clp)?,
+                    expires_at: booking.hold_expires_at,
+                },
+            )
             .await?;
         Ok(StartedCheckout {
             payment_id,
@@ -201,22 +238,34 @@ where
     }
 
     /// Verifica la firma, vuelve a preguntar al proveedor y aplica el resultado una sola vez.
+    /// `provider` es el de la ruta: un aviso de otro proveedor no existe aquí.
     pub async fn webhook(
         &self,
+        provider: &str,
         tenant: TenantId,
-        signature: Option<&str>,
-        body: &[u8],
+        request: WebhookRequest<'_>,
     ) -> Result<WebhookOutcome, AppError> {
+        if provider != self.provider.name() {
+            return Err(AppError::NotFound);
+        }
+        // Un local sin integración responde igual que una firma mala.
+        let account = self
+            .gateway_account(tenant, false)
+            .await?
+            .ok_or(AppError::InvalidSignature)?;
         let note = self
             .provider
-            .authenticate_webhook(signature, body)
+            .authenticate_webhook(&account, request)
             .ok_or(AppError::InvalidSignature)?;
         if note.event_id.is_empty() || note.event_id.len() > MAX_EVENT_ID_CHARS {
             return Err(AppError::InvalidInput("event_id"));
         }
+        let Some(external_payment_id) = note.external_payment_id else {
+            return Ok(WebhookOutcome::Ignored);
+        };
         let verified = self
             .provider
-            .commit_or_verify(&note.external_payment_id)
+            .commit_or_verify(&account, &external_payment_id)
             .await?
             .ok_or(AppError::NotFound)?;
         if verified.outcome == ProviderOutcome::Pending {
@@ -229,16 +278,17 @@ where
             .await?;
         // Antes de bloquear la reserva propia, para no cruzar bloqueos con otro aviso.
         tx.expire_stale_holds().await?;
-        let found = tx
-            .payment(verified.reference, false)
-            .await?
-            .filter(|p| p.provider == self.provider.name())
-            .ok_or(AppError::NotFound)?;
         let booking = tx
-            .booking(found.booking_id, true)
+            .booking(verified.booking_id, true)
             .await?
             .ok_or(AppError::NotFound)?;
-        // Releído con la reserva bloqueada.
+        // Leído con la reserva bloqueada.
+        let found = tx
+            .payments_of(booking.id)
+            .await?
+            .into_iter()
+            .find(|p| p.provider == self.provider.name())
+            .ok_or(AppError::NotFound)?;
         let payment = tx
             .payment(found.id, true)
             .await?
@@ -248,7 +298,7 @@ where
                 provider: self.provider.name(),
                 external_event_id: &note.event_id,
                 payment_id: payment.id,
-                payload_sha256: self.tools.sha256(body),
+                payload_sha256: self.tools.sha256(request.body),
             })
             .await?;
         if !first {
@@ -527,6 +577,10 @@ async fn apply<X: PaymentTx + Send>(
             tx.audit(&webhook_entry(tenant, "payment.failed", payment.id))
                 .await?;
             return Ok(WebhookOutcome::Applied);
+        }
+        ProviderOutcome::Reversed => {
+            review(tx, tenant, payment.id, "payment.reversed").await?;
+            return Ok(WebhookOutcome::Ignored);
         }
         ProviderOutcome::Approved => {}
     }

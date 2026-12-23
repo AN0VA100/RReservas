@@ -10,7 +10,10 @@ use domain::{
 };
 use jiff::Timestamp;
 
-use crate::booking_ports::{BookingRecord, BookingStore, BookingTx, RescheduleRecord, StoreResult};
+use crate::{
+    booking_ports::{BookingRecord, BookingStore, BookingTx, RescheduleRecord, StoreResult},
+    onboarding::StoredIntegration,
+};
 
 #[derive(Debug, Clone)]
 pub struct PaymentRecord {
@@ -67,6 +70,11 @@ pub struct WebhookEvent<'a> {
 }
 
 pub trait PaymentTx: BookingTx {
+    /// Integración de pago del local con ese proveedor y si está verificada.
+    fn gateway_integration(
+        &mut self,
+        provider: &'static str,
+    ) -> impl Future<Output = StoreResult<Option<(StoredIntegration, bool)>>> + Send;
     fn payment(
         &mut self,
         id: PaymentId,

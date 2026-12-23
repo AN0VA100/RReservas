@@ -3,6 +3,7 @@
 pub mod config;
 pub mod error;
 pub mod extract;
+pub mod http;
 pub mod openapi;
 mod routes;
 pub mod storage_server;
@@ -35,19 +36,23 @@ use domain::types::Audience;
 use infrastructure::{
     booking_store::PgBookingStore, break_glass_store::PgBreakGlassStore,
     catalog_store::PgCatalogStore, directory_store::PgDirectoryStore, image::RasterSanitizer,
-    onboarding_store::PgOnboardingStore, payments::mock::MockPaymentProvider, storage::Storage,
-    store::PgAuthStore, toolkit::CryptoToolkit,
+    onboarding_store::PgOnboardingStore, payments::Gateway, storage::Storage, store::PgAuthStore,
+    toolkit::CryptoToolkit,
 };
 use jiff::SignedDuration;
 use sqlx::PgPool;
 
+use crate::http::{HttpSettings, Limiters, limited};
+
 const BODY_LIMIT_BYTES: usize = 64 * 1024;
+const AUTH_BODY_LIMIT_BYTES: usize = 32 * 1024;
+const MANAGE_BODY_LIMIT_BYTES: usize = 16 * 1024;
 
 pub type Auth = AuthService<PgAuthStore, CryptoToolkit>;
 
-pub type Payments = PaymentService<PgBookingStore, CryptoToolkit, MockPaymentProvider>;
+pub type Payments = PaymentService<PgBookingStore, CryptoToolkit, Gateway>;
 
-pub type Onboarding = OnboardingService<PgOnboardingStore, CryptoToolkit, MockPaymentProvider>;
+pub type Onboarding = OnboardingService<PgOnboardingStore, CryptoToolkit, Gateway>;
 
 pub type Attachments = AttachmentService<PgBookingStore, CryptoToolkit, Storage, RasterSanitizer>;
 
@@ -67,9 +72,12 @@ pub struct AppState {
     pub reschedules: RescheduleService<PgBookingStore>,
     pub catalog: CatalogService<PgCatalogStore>,
     pub hold_expiry: HoldExpiry<PgBookingStore>,
-    /// Solo existe el proveedor simulado; los reales llegan en las fases 7 y 8.
     pub payments: Payments,
     pub self_service: SelfService<PgBookingStore, CryptoToolkit>,
+    /// Solo para la comprobación de salud.
+    pub pool: PgPool,
+    pub http: HttpSettings,
+    pub limiters: Limiters,
 }
 
 impl AppState {
@@ -86,13 +94,18 @@ impl AppState {
         refresh_ttl: SignedDuration,
         documents: LegalDocuments,
         allowed_origins: Vec<String>,
-        payment_provider: Arc<MockPaymentProvider>,
+        payment_provider: impl Into<Gateway>,
         storage: Arc<Storage>,
     ) -> Self {
         let tools = Arc::new(tools);
         let bookings = Arc::new(PgBookingStore::new(pool.clone()));
         let dpa = documents.dpa.clone();
+        let payment_provider = Arc::new(payment_provider.into());
+        let http = HttpSettings::default();
         Self {
+            pool: pool.clone(),
+            http,
+            limiters: Limiters::new(http.rate),
             attachments: AttachmentService::new(
                 Arc::clone(&bookings),
                 Arc::clone(&tools),
@@ -123,6 +136,14 @@ impl AppState {
             catalog: CatalogService::new(Arc::new(PgCatalogStore::new(pool))),
             hold_expiry: HoldExpiry::new(bookings),
         }
+    }
+
+    /// Sustituye los límites de peticiones y la publicación de OpenAPI.
+    #[must_use]
+    pub fn with_http(mut self, settings: HttpSettings) -> Self {
+        self.http = settings;
+        self.limiters = Limiters::new(settings.rate);
+        self
     }
 }
 
@@ -170,24 +191,49 @@ fn guard(
 }
 
 pub fn router(state: SharedState, zones: Zones) -> Router {
-    let api = Router::new()
-        .nest("/auth", routes::auth::router())
-        .merge(routes::public::router())
-        .merge(routes::attachments::public())
-        .merge(routes::directory::router())
+    let limits = &state.limiters;
+    let auth = routes::auth::router().layer(DefaultBodyLimit::max(AUTH_BODY_LIMIT_BYTES));
+    let directory = routes::directory::router().merge(routes::public::directory());
+    let bookings = routes::public::bookings().merge(routes::attachments::public());
+    let manage = routes::manage::router().layer(DefaultBodyLimit::max(MANAGE_BODY_LIMIT_BYTES));
+    let me = zones
+        .me
+        .merge(limited(routes::me::reschedules(), &limits.reschedule));
+    let admin = zones.admin.merge(limited(
+        routes::admin_bookings::reschedules(),
+        &limits.reschedule,
+    ));
+
+    let mut api = Router::new()
+        .nest("/auth", limited(auth, &limits.auth))
+        .merge(limited(directory, &limits.directory))
+        .merge(limited(bookings, &limits.bookings))
+        .merge(limited(manage, &limits.manage))
         .merge(routes::onboarding::signup())
-        .merge(routes::manage::router())
         .merge(routes::webhooks::router())
-        .nest("/me", guard(&state, zones.me, Audience::Customer))
-        .nest("/admin", guard(&state, zones.admin, Audience::Staff))
+        .merge(routes::system::health())
+        .nest("/me", guard(&state, me, Audience::Customer))
+        .nest("/admin", guard(&state, admin, Audience::Staff))
         .nest(
             "/platform",
             guard(&state, zones.platform, Audience::PlatformAdmin),
         );
+    if state.http.openapi_enabled {
+        api = api.merge(routes::system::openapi());
+    }
     Router::new()
         .nest("/api/v1", api)
+        // También sin prefijo, para el proxy y `systemd`.
+        .merge(routes::system::health())
+        // La última capa es la primera en ejecutarse.
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            http::csrf,
+        ))
+        .layer(http::cors(&state.allowed_origins))
         .layer(middleware::from_fn(access_log))
+        .layer(middleware::from_fn(http::security_headers))
         .with_state(state)
 }
 

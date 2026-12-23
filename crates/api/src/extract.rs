@@ -16,7 +16,7 @@ use axum::{
 use domain::{TenantId, rbac::AccessError, rbac::Permission, types::Audience};
 use uuid::Uuid;
 
-use crate::{SharedState, error::ApiError};
+use crate::{SharedState, error::ApiError, http::same_origin};
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers
@@ -240,12 +240,7 @@ impl FromRequestParts<SharedState> for SameOrigin {
         parts: &mut Parts,
         state: &SharedState,
     ) -> Result<Self, Self::Rejection> {
-        let origin = parts
-            .headers
-            .get(header::ORIGIN)
-            .and_then(|v| v.to_str().ok());
-        let allowed = origin.is_some_and(|o| state.allowed_origins.iter().any(|a| a == o));
-        if allowed && parts.headers.contains_key("x-requested-with") {
+        if same_origin(&parts.headers, &state.allowed_origins) {
             Ok(Self)
         } else {
             Err(ApiError::Csrf)

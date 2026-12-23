@@ -1,9 +1,11 @@
 //! [`PaymentTx`] sobre la transacción de reservas.
 
-use application::{AppError, booking_ports::*, payment_ports::*};
+use application::{
+    AppError, booking_ports::*, onboarding::StoredIntegration, payment_ports::*, ports::WrappedKey,
+};
 use domain::{
-    BookingId, CustomerId, MemberId, PaymentId, RefundId, RescheduleRequestId, ResourceId,
-    ServiceId, TenantId,
+    BookingId, CustomerId, EncryptionKeyId, MemberId, PaymentId, RefundId, RescheduleRequestId,
+    ResourceId, ServiceId, TenantId,
     payment::{PaymentStatus, RefundStatus},
 };
 use subtle::ConstantTimeEq;
@@ -11,7 +13,8 @@ use subtle::ConstantTimeEq;
 use crate::{
     app_error,
     booking_store::{
-        PgBookingStore, PgBookingTx, booking_record, parse, reschedule_record, time_range,
+        PgBookingStore, PgBookingTx, booking_record, parse, reschedule_record, scope_of_key,
+        time_range,
     },
 };
 
@@ -241,6 +244,40 @@ impl PaymentTx for PgBookingTx {
         .await
         .map_err(app_error)?;
         exactly_one(done.rows_affected())
+    }
+
+    async fn gateway_integration(
+        &mut self,
+        provider: &'static str,
+    ) -> Result<Option<(StoredIntegration, bool)>, AppError> {
+        sqlx::query!(
+            "SELECT i.id, i.status, i.credentials_enc, i.webhook_secret_enc, k.id AS key_id,
+                    k.scope_type, k.scope_id, k.kek_version, k.algorithm, k.wrapped_dek
+               FROM tenant_integrations i JOIN encryption_keys k ON k.id = i.key_id
+              WHERE i.tenant_id = $1 AND i.provider = $2 AND i.status <> 'disabled'",
+            self.tenant()?,
+            provider,
+        )
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(app_error)?
+        .map(|r| {
+            let integration = StoredIntegration {
+                id: r.id,
+                key: WrappedKey {
+                    id: EncryptionKeyId::from_uuid(r.key_id),
+                    scope: scope_of_key(r.scope_type.as_deref())?,
+                    scope_id: r.scope_id,
+                    kek_version: r.kek_version,
+                    algorithm: r.algorithm,
+                    wrapped: r.wrapped_dek,
+                },
+                credentials_enc: r.credentials_enc,
+                webhook_secret_enc: r.webhook_secret_enc,
+            };
+            Ok((integration, r.status == "verified"))
+        })
+        .transpose()
     }
 
     async fn claim_webhook_event(&mut self, event: &WebhookEvent<'_>) -> Result<bool, AppError> {

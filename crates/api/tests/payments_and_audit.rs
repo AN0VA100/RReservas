@@ -58,16 +58,19 @@ fn at(hour: i8) -> Timestamp {
 async fn fixture() -> Fixture {
     let runtime = pool("DATABASE_URL", 12).await;
     let provider = mock_provider();
-    let state = Arc::new(AppState::new(
-        runtime.clone(),
-        PgAuthStore::with_version_ttl(runtime.clone(), Duration::from_secs(30)),
-        toolkit(),
-        SignedDuration::from_hours(24),
-        LegalDocuments::default(),
-        vec![ORIGIN.to_owned()],
-        Arc::clone(&provider),
-        common::storage(),
-    ));
+    let state = Arc::new(
+        AppState::new(
+            runtime.clone(),
+            PgAuthStore::with_version_ttl(runtime.clone(), Duration::from_secs(30)),
+            toolkit(),
+            SignedDuration::from_hours(24),
+            LegalDocuments::default(),
+            vec![ORIGIN.to_owned()],
+            Arc::clone(&provider),
+            common::storage(),
+        )
+        .with_http(api::http::HttpSettings::unlimited()),
+    );
     let app = App {
         router: router(state.clone(), Zones::default()),
         state,

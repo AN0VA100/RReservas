@@ -24,6 +24,7 @@ pub enum ApiError {
     Unauthorized,
     Csrf,
     BadRequest,
+    PayloadTooLarge,
 }
 
 impl<E: Into<AppError>> From<E> for ApiError {
@@ -94,6 +95,11 @@ impl IntoResponse for ApiError {
                 "invalid_input",
                 "petición mal formada".to_owned(),
             ),
+            Self::PayloadTooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "payload_too_large",
+                "cuerpo demasiado grande".to_owned(),
+            ),
         };
         (status, Json(ErrorBody { error, message })).into_response()
     }
@@ -108,6 +114,9 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Body<T> {
     async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
         match Json::<T>::from_request(request, state).await {
             Ok(Json(value)) => Ok(Self(value)),
+            Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+                Err(ApiError::PayloadTooLarge)
+            }
             Err(_) => Err(ApiError::BadRequest),
         }
     }

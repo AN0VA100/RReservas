@@ -8,6 +8,7 @@ pub mod catalog_store;
 pub mod crypto;
 pub mod db;
 pub mod directory_store;
+pub mod http_client;
 pub mod image;
 pub mod jwt;
 pub mod onboarding_store;

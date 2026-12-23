@@ -12,6 +12,7 @@ application.workspace = true
 axum = "0.8"
 base64 = "0.22"
 domain.workspace = true
+governor = "0.10"
 infrastructure.workspace = true
 jiff = "1"
 serde = "1"
@@ -20,6 +21,8 @@ sha2 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres"] }
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
+tower-http = { version = "0.7.1", features = ["cors"] }
+tower_governor = { version = "0.8", default-features = false, features = ["axum"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 url = "2"
@@ -39,3 +42,5 @@ tower = { version = "0.5", features = ["util"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 webauthn-authenticator-rs = { version = "0.6", default-features = false, features = ["softpasskey"] }
+reqwest = { version = "0.13", default-features = false }
+hmac = "0.13"

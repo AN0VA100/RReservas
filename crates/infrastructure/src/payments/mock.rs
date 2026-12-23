@@ -2,18 +2,18 @@
 //! firmados con HMAC-SHA-256 como los de un proveedor real.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use application::{
     InfraError,
     ports::{
-        Checkout, CheckoutOrder, PaymentProvider, ProviderOutcome, VerifiedPayment,
-        WebhookNotification,
+        Checkout, CheckoutOrder, GatewayAccount, PaymentProvider, ProviderOutcome, RefundReceipt,
+        VerifiedPayment, WebhookNotification, WebhookRequest,
     },
 };
-use domain::{Clp, PaymentId};
+use domain::{BookingId, Clp, PaymentId};
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use sha2::Sha256;
@@ -23,10 +23,12 @@ use zeroize::Zeroizing;
 
 #[derive(Default)]
 struct State {
-    /// Monto pedido en cada cobro abierto.
-    orders: HashMap<PaymentId, Clp>,
+    /// Reserva y monto pedido en cada cobro abierto.
+    orders: HashMap<PaymentId, (BookingId, Clp)>,
     /// Pagos resueltos, por identificador externo.
     payments: HashMap<String, VerifiedPayment>,
+    /// Devoluciones hechas, por clave de idempotencia.
+    refunds: HashMap<String, RefundReceipt>,
 }
 
 pub struct MockPaymentProvider {
@@ -67,7 +69,7 @@ impl MockPaymentProvider {
 
     /// Simula que el usuario pagó (o fue rechazado) en el proveedor por el monto pedido.
     pub fn settle(&self, reference: PaymentId, outcome: ProviderOutcome) -> Option<MockWebhook> {
-        let amount = *self.state().orders.get(&reference)?;
+        let (_, amount) = *self.state().orders.get(&reference)?;
         self.settle_amount(reference, amount, outcome)
     }
 
@@ -77,11 +79,12 @@ impl MockPaymentProvider {
         amount: Clp,
         outcome: ProviderOutcome,
     ) -> Option<MockWebhook> {
+        let (booking_id, _) = *self.state().orders.get(&reference)?;
         let external = format!("mock-{}", Uuid::new_v4().simple());
         self.state().payments.insert(
             external.clone(),
             VerifiedPayment {
-                reference,
+                booking_id,
                 external_payment_id: external.clone(),
                 amount,
                 outcome,
@@ -107,8 +110,18 @@ impl PaymentProvider for MockPaymentProvider {
         "mock"
     }
 
-    async fn create_checkout(&self, order: CheckoutOrder) -> Result<Checkout, InfraError> {
-        self.state().orders.insert(order.reference, order.amount);
+    fn requires_account(&self) -> bool {
+        false
+    }
+
+    async fn create_checkout(
+        &self,
+        _account: &GatewayAccount,
+        order: CheckoutOrder,
+    ) -> Result<Checkout, InfraError> {
+        self.state()
+            .orders
+            .insert(order.reference, (order.booking_id, order.amount));
         Ok(Checkout {
             redirect_url: format!("mock://checkout/{}", order.reference),
         })
@@ -116,35 +129,55 @@ impl PaymentProvider for MockPaymentProvider {
 
     /// Acepta cualquier `api_key` no vacía salvo las que empiezan con `invalid`, para poder
     /// probar el rechazo.
-    async fn verify_credentials(
-        &self,
-        credentials: &BTreeMap<String, Zeroizing<String>>,
-    ) -> Result<bool, InfraError> {
-        Ok(credentials
+    async fn verify_credentials(&self, account: &GatewayAccount) -> Result<bool, InfraError> {
+        Ok(account
+            .credentials
             .get("api_key")
             .is_some_and(|k| !k.is_empty() && !k.starts_with("invalid")))
     }
 
+    /// El secreto es el del despliegue, no uno por local.
     fn authenticate_webhook(
         &self,
-        signature: Option<&str>,
-        body: &[u8],
+        _account: &GatewayAccount,
+        request: WebhookRequest<'_>,
     ) -> Option<WebhookNotification> {
-        let expected = self.sign(body)?;
-        if !bool::from(expected.as_bytes().ct_eq(signature?.as_bytes())) {
+        let expected = self.sign(request.body)?;
+        if !bool::from(expected.as_bytes().ct_eq(request.signature?.as_bytes())) {
             return None;
         }
-        let value: Value = serde_json::from_slice(body).ok()?;
+        let value: Value = serde_json::from_slice(request.body).ok()?;
         Some(WebhookNotification {
             event_id: value.get("event_id")?.as_str()?.to_owned(),
-            external_payment_id: value.get("payment_id")?.as_str()?.to_owned(),
+            external_payment_id: Some(value.get("payment_id")?.as_str()?.to_owned()),
         })
     }
 
     async fn commit_or_verify(
         &self,
+        _account: &GatewayAccount,
         external_payment_id: &str,
     ) -> Result<Option<VerifiedPayment>, InfraError> {
         Ok(self.state().payments.get(external_payment_id).cloned())
+    }
+
+    async fn refund(
+        &self,
+        _account: &GatewayAccount,
+        external_payment_id: &str,
+        _amount: Clp,
+        idempotency_key: &str,
+    ) -> Result<RefundReceipt, InfraError> {
+        let mut state = self.state();
+        if !state.payments.contains_key(external_payment_id) {
+            return Err(InfraError("mock_unknown_payment".to_owned()));
+        }
+        Ok(state
+            .refunds
+            .entry(idempotency_key.to_owned())
+            .or_insert_with(|| RefundReceipt {
+                provider_refund_id: format!("mock-refund-{}", Uuid::new_v4().simple()),
+            })
+            .clone())
     }
 }

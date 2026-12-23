@@ -3,7 +3,8 @@
 use std::{collections::BTreeMap, future::Future};
 
 use domain::{
-    AccountId, BreakGlassGrantId, Clp, EncryptionKeyId, MemberId, PaymentId, SessionId, TenantId,
+    AccountId, BookingId, BreakGlassGrantId, Clp, EncryptionKeyId, MemberId, PaymentId, SessionId,
+    TenantId,
     contact::{Email, PhoneE164},
     rbac::{Permission, Role},
     types::{Audience, AuthMethod, KeyScope},
@@ -195,7 +196,11 @@ pub struct LiveGrant {
 pub struct CheckoutOrder {
     pub tenant_id: TenantId,
     pub reference: PaymentId,
+    /// Lo que viaja como referencia externa ante el proveedor.
+    pub booking_id: BookingId,
     pub amount: Clp,
+    /// Después de esto el proveedor no debería aceptar el pago.
+    pub expires_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone)]
@@ -207,7 +212,8 @@ pub struct Checkout {
 #[derive(Debug, Clone)]
 pub struct WebhookNotification {
     pub event_id: String,
-    pub external_payment_id: String,
+    /// `None` si el aviso es auténtico pero no habla de un pago.
+    pub external_payment_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,40 +221,79 @@ pub enum ProviderOutcome {
     Approved,
     Rejected,
     Pending,
+    /// Devuelto o desconocido por el titular: lo revisa una persona.
+    Reversed,
 }
 
 /// Lo que el proveedor responde al preguntarle por un pago.
 #[derive(Debug, Clone)]
 pub struct VerifiedPayment {
-    pub reference: PaymentId,
+    pub booking_id: BookingId,
     pub external_payment_id: String,
     pub amount: Clp,
     pub outcome: ProviderOutcome,
 }
 
+/// Credenciales de un local ya descifradas. Solo viven lo que dura la llamada.
+#[derive(Default)]
+pub struct GatewayAccount {
+    pub credentials: BTreeMap<String, Zeroizing<String>>,
+    pub webhook_secret: Option<Zeroizing<String>>,
+}
+
+/// Aviso tal como llegó, antes de creerle nada.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WebhookRequest<'a> {
+    pub signature: Option<&'a str>,
+    pub request_id: Option<&'a str>,
+    /// Parámetros `data.id` y `type` de la URL.
+    pub data_id: Option<&'a str>,
+    pub topic: Option<&'a str>,
+    pub body: &'a [u8],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefundReceipt {
+    pub provider_refund_id: String,
+}
+
 pub trait PaymentProvider: Send + Sync + 'static {
     /// Valor de `payments.provider`.
     fn name(&self) -> &'static str;
+    /// `false` si cobra sin credenciales del local (proveedor simulado).
+    fn requires_account(&self) -> bool {
+        true
+    }
     fn create_checkout(
         &self,
+        account: &GatewayAccount,
         order: CheckoutOrder,
     ) -> impl Future<Output = InfraResult<Checkout>> + Send;
     /// Comprueba contra el proveedor que las credenciales del local sirven.
     fn verify_credentials(
         &self,
-        credentials: &BTreeMap<String, Zeroizing<String>>,
+        account: &GatewayAccount,
     ) -> impl Future<Output = InfraResult<bool>> + Send;
     /// `None` si la firma o el formato no son válidos.
     fn authenticate_webhook(
         &self,
-        signature: Option<&str>,
-        body: &[u8],
+        account: &GatewayAccount,
+        request: WebhookRequest<'_>,
     ) -> Option<WebhookNotification>;
     /// Confirma (Webpay `commit`) o consulta el pago en el servidor del proveedor.
     fn commit_or_verify(
         &self,
+        account: &GatewayAccount,
         external_payment_id: &str,
     ) -> impl Future<Output = InfraResult<Option<VerifiedPayment>>> + Send;
+    /// Repetirlo con la misma `idempotency_key` no devuelve el dinero dos veces.
+    fn refund(
+        &self,
+        account: &GatewayAccount,
+        external_payment_id: &str,
+        amount: Clp,
+        idempotency_key: &str,
+    ) -> impl Future<Output = InfraResult<RefundReceipt>> + Send;
 }
 
 // ── Puertos ─────────────────────────────────────────────────────────────────

@@ -304,7 +304,7 @@ impl OnboardingStore for PgOnboardingStore {
     ) -> Result<Option<StoredIntegration>, AppError> {
         let mut tx = self.begin(context).await?;
         sqlx::query!(
-            "SELECT i.id, i.credentials_enc, k.id AS key_id, k.scope_type, k.scope_id,
+            "SELECT i.id, i.credentials_enc, i.webhook_secret_enc, k.id AS key_id, k.scope_type, k.scope_id,
                     k.kek_version, k.algorithm, k.wrapped_dek
                FROM tenant_integrations i JOIN encryption_keys k ON k.id = i.key_id
               WHERE i.tenant_id = $1 AND i.provider = $2",
@@ -326,6 +326,7 @@ impl OnboardingStore for PgOnboardingStore {
                     wrapped: r.wrapped_dek,
                 },
                 credentials_enc: r.credentials_enc,
+                webhook_secret_enc: r.webhook_secret_enc,
             })
         })
         .transpose()

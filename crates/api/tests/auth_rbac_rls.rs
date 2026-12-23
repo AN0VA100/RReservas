@@ -48,16 +48,19 @@ use uuid::Uuid;
 
 async fn app_with_cache_ttl(ttl: Duration) -> App {
     let runtime = pool("DATABASE_URL", 12).await;
-    let state: SharedState = Arc::new(AppState::new(
-        runtime.clone(),
-        PgAuthStore::with_version_ttl(runtime.clone(), ttl),
-        toolkit(),
-        SignedDuration::from_hours(24),
-        LegalDocuments::default(),
-        vec![ORIGIN.to_owned()],
-        mock_provider(),
-        common::storage(),
-    ));
+    let state: SharedState = Arc::new(
+        AppState::new(
+            runtime.clone(),
+            PgAuthStore::with_version_ttl(runtime.clone(), ttl),
+            toolkit(),
+            SignedDuration::from_hours(24),
+            LegalDocuments::default(),
+            vec![ORIGIN.to_owned()],
+            mock_provider(),
+            common::storage(),
+        )
+        .with_http(api::http::HttpSettings::unlimited()),
+    );
     let mut zones = Zones::default();
     zones.admin = zones
         .admin

@@ -20,16 +20,19 @@ const DPA: &str = "borrador-1";
 
 async fn app() -> App {
     let runtime = pool("DATABASE_URL", 8).await;
-    let state = Arc::new(AppState::new(
-        runtime.clone(),
-        PgAuthStore::with_version_ttl(runtime.clone(), Duration::from_secs(30)),
-        toolkit(),
-        jiff::SignedDuration::from_hours(24),
-        LegalDocuments::default(),
-        vec![ORIGIN.to_owned()],
-        mock_provider(),
-        common::storage(),
-    ));
+    let state = Arc::new(
+        AppState::new(
+            runtime.clone(),
+            PgAuthStore::with_version_ttl(runtime.clone(), Duration::from_secs(30)),
+            toolkit(),
+            jiff::SignedDuration::from_hours(24),
+            LegalDocuments::default(),
+            vec![ORIGIN.to_owned()],
+            mock_provider(),
+            common::storage(),
+        )
+        .with_http(api::http::HttpSettings::unlimited()),
+    );
     App {
         router: router(state.clone(), Zones::default()),
         state,

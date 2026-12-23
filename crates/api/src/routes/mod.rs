@@ -11,4 +11,5 @@ pub(crate) mod me;
 pub(crate) mod onboarding;
 pub(crate) mod privacy;
 pub(crate) mod public;
+pub(crate) mod system;
 pub(crate) mod webhooks;

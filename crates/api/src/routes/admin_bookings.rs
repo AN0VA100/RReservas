@@ -27,7 +27,6 @@ use crate::{
 
 pub fn router() -> Router<SharedState> {
     let base = "/tenants/{tid}/bookings";
-    let requests = "/tenants/{tid}/reschedule-requests";
     Router::new()
         .route(base, get(list))
         .route(&format!("{base}/{{bid}}"), get(detail))
@@ -45,6 +44,12 @@ pub fn router() -> Router<SharedState> {
             &format!("{base}/{{bid}}/sensitive-notes"),
             get(sensitive_notes),
         )
+}
+
+/// Aparte para llevar su propio límite de peticiones.
+pub fn reschedules() -> Router<SharedState> {
+    let requests = "/tenants/{tid}/reschedule-requests";
+    Router::new()
         .route(requests, get(pending_requests))
         .route(
             &format!("{requests}/{{rid}}/approve"),

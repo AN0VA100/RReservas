@@ -18,7 +18,7 @@ use crate::{
     AppError, InfraError,
     audit::{AuditEntry, AuditMetadata},
     booking::{LegalDocument, member_entry, member_of},
-    ports::{PaymentProvider, Principal, StaffContext, Toolkit, WrappedKey},
+    ports::{GatewayAccount, PaymentProvider, Principal, StaffContext, Toolkit, WrappedKey},
 };
 
 const MAX_CREDENTIALS: usize = 20;
@@ -103,6 +103,7 @@ pub struct StoredIntegration {
     pub id: Uuid,
     pub key: WrappedKey,
     pub credentials_enc: Vec<u8>,
+    pub webhook_secret_enc: Option<Vec<u8>>,
 }
 
 pub struct IntegrationWrite {
@@ -268,8 +269,44 @@ impl<S, T, P> Clone for OnboardingService<S, T, P> {
     }
 }
 
-fn credentials_context(integration: Uuid) -> String {
+pub(crate) fn credentials_context(integration: Uuid) -> String {
     format!("tenant_integrations.credentials_enc:{integration}")
+}
+
+fn webhook_secret_context(integration: Uuid) -> String {
+    format!("tenant_integrations.webhook_secret_enc:{integration}")
+}
+
+/// Descifra las credenciales de una integración para una sola llamada al proveedor.
+pub(crate) fn open_account<T: Toolkit>(
+    tools: &T,
+    stored: &StoredIntegration,
+) -> Result<GatewayAccount, AppError> {
+    let invalid = || AppError::Infra(InfraError("credentials_json".to_owned()));
+    let plain = tools.decrypt(
+        &stored.key,
+        &credentials_context(stored.id),
+        &stored.credentials_enc,
+    )?;
+    let credentials: BTreeMap<String, String> =
+        serde_json::from_slice(&plain).map_err(|_| invalid())?;
+    let webhook_secret = stored
+        .webhook_secret_enc
+        .as_ref()
+        .map(|sealed| {
+            let plain = tools.decrypt(&stored.key, &webhook_secret_context(stored.id), sealed)?;
+            std::str::from_utf8(&plain)
+                .map(|s| Zeroizing::new(s.to_owned()))
+                .map_err(|_| invalid())
+        })
+        .transpose()?;
+    Ok(GatewayAccount {
+        credentials: credentials
+            .into_iter()
+            .map(|(k, v)| (k, Zeroizing::new(v)))
+            .collect(),
+        webhook_secret,
+    })
 }
 
 fn text(value: &str, max: usize, field: &'static str) -> Result<String, AppError> {
@@ -530,8 +567,8 @@ where
         let webhook_secret_enc = input
             .webhook_secret
             .map(|s| {
-                let aad = format!("tenant_integrations.webhook_secret_enc:{id}");
-                self.tools.encrypt(&key, &aad, s.as_bytes())
+                self.tools
+                    .encrypt(&key, &webhook_secret_context(id), s.as_bytes())
             })
             .transpose()?;
         let audit = member_entry(
@@ -558,7 +595,7 @@ where
             .await
     }
 
-    /// En esta fase solo existe el proveedor simulado.
+    /// Solo se verifica el proveedor de pagos activo en este despliegue.
     pub async fn verify_integration(
         &self,
         principal: &Principal,
@@ -575,18 +612,8 @@ where
             .integration(context, provider)
             .await?
             .ok_or(AppError::NotFound)?;
-        let plain = self.tools.decrypt(
-            &stored.key,
-            &credentials_context(stored.id),
-            &stored.credentials_enc,
-        )?;
-        let credentials: BTreeMap<String, String> = serde_json::from_slice(&plain)
-            .map_err(|_| AppError::Infra(InfraError("credentials_json".to_owned())))?;
-        let credentials = credentials
-            .into_iter()
-            .map(|(k, v)| (k, Zeroizing::new(v)))
-            .collect();
-        let status = if self.payments.verify_credentials(&credentials).await? {
+        let account = open_account(self.tools.as_ref(), &stored)?;
+        let status = if self.payments.verify_credentials(&account).await? {
             IntegrationStatus::Verified
         } else {
             IntegrationStatus::Error
