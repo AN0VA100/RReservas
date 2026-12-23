@@ -194,6 +194,11 @@ Un local nace `onboarding_status = 'draft', is_published = FALSE`. Solo pasa a `
 6. >= 1 `availability_rule` activa.
 7. >= 1 `tenant_integrations` de pago (`mock` en dev, `mercadopago` o `webpay` en prod) con `status = 'verified'`.
 
+**Alta del local:** `POST /api/v1/tenants` (`aud='customer'` con MFA) crea el local en `draft` y deja a la cuenta como `owner`.
+**Integrantes:** `POST .../members` incorpora, por correo, una cuenta **ya registrada**, que queda `active` de inmediato (no hay flujo de invitación). Siempre debe quedar al menos un `owner` activo.
+**Después de publicar:** los 7 requisitos solo se exigen al publicar. Si dejan de cumplirse, el local **sigue publicado**; no se permite vaciar campos obligatorios del perfil.
+El perfil y el checklist usan `CatalogWrite` (`owner`/`admin`).
+
 ### 6.3 Catálogo, Extras, Reservas Compuestas y Directorio
 - **`resources`:** `resource_type` (`space | chair | box | station | professional`), `allocation_mode` (`exclusive | pooled`), `max_capacity`, `assigned_member_id` (opcional, vincula a `tenant_members` para ABAC).
 - **`services`:** `duration_mode` (`fixed | range`), `min_duration_min`, `max_duration_min`, `step_min`, `buffer_before_min`, `buffer_after_min`, `price_clp`, `deposit_type` (`fixed_clp | percentage`), `deposit_value`, `allow_full_payment`, `requires_approval`, `requires_age_consent`, `allows_reference_images`, `max_reference_images`, `may_collect_sensitive_data`.
@@ -326,6 +331,11 @@ Un local nace `onboarding_status = 'draft', is_published = FALSE`. Solo pasa a `
 - `app.booking_by_manage_token()` (`SECURITY DEFINER`, scope `guest_lookup`): resuelve local y reserva a partir del SHA-256 del enlace.
 - Índice único `refund_records (tenant_id, payment_id)`: un reembolso por pago.
 
+### `0010_onboarding_and_directory.sql`
+- Triggers diferidos en `bookings`, `booking_allocations`, `availability_rules`, `blackouts`, `external_busy_blocks`, `services`, `service_resource_requirements`, `resources` y `tenants` encolan un único job `availability.recompute` por local (*debounce* de 5 s).
+- `app.schedule_availability()` (`SECURITY DEFINER`): encola los locales publicados cuyo horizonte quedó corto (cambio de día local) o cuya primera hora de hoy ya pasó.
+- `search_public_tenants` recibe la ventana como días desde el "hoy" de cada local y devuelve además `distance_m` y `next_slot_at`. `next_7_days` incluye hoy.
+
 ---
 
 ## 8. Privacidad por Diseño (Ley N° 21.719)
@@ -357,6 +367,7 @@ Un local nace `onboarding_status = 'draft', is_published = FALSE`. Solo pasa a `
 
 ### Superficie de Endpoints
 - **Auth (`/auth`):** `register`, `login`, `logout`, `refresh`, `passkeys/register|login/start|finish`, `mfa/totp/enroll|verify`, `mfa/challenge`, `step-up`.
+- **Alta (`/tenants`, `aud='customer'` + MFA):** `POST /tenants`.
 - **Directorio (`/directory`):** `GET /tenants`, `GET /tenants/:slug`, `GET /tenants/:slug/availability`.
 - **Público/Invitado:** `POST /tenants/:slug/bookings` (`Idempotency-Key`), `POST /tenants/:slug/bookings/:id/attachments/presign|confirm`, `GET /manage/:token`, `POST /manage/:token/cancel`, `POST /manage/:token/reschedule-requests`, `DELETE /manage/:token/reschedule-requests/:rid`, `POST /manage/:token/payment` (abre el cobro), `POST /manage/:token/refund` (solo tras `cancelled_by_tenant`).
 - **Cliente Global (`/me`, `aud='customer'`):** `GET /bookings`, `POST /bookings/claim` (prueba de propiedad: el token del enlace de gestión), `POST /bookings/:bid/cancel|payment|refund`, `POST|DELETE /bookings/:bid/reschedule-requests`, `GET /privacy/consents`, `POST /privacy/consents/:purpose/revoke`, `GET|POST /privacy/requests`.

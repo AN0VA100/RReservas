@@ -16,8 +16,8 @@ use crate::{
     AppError,
     audit::{AuditEntry, AuditMetadata},
     booking::{
-        JOB_AVAILABILITY, allocations_for, around, booking_target, check_free, member_entry,
-        member_of, shift, slot_for,
+        allocations_for, around, booking_target, check_free, member_entry, member_of, shift,
+        slot_for,
     },
     booking_ports::*,
     ports::{Principal, StaffContext},
@@ -532,7 +532,5 @@ async fn finish<X: BookingTx + Send>(
     ))
     .await?;
     tx.enqueue(tenant, JOB_RESCHEDULE_APPROVED, booking.id.as_uuid())
-        .await?;
-    tx.enqueue(tenant, JOB_AVAILABILITY, booking.id.as_uuid())
         .await
 }

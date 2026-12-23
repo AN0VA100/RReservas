@@ -30,6 +30,8 @@ pub enum DomainError {
     InvalidTimeRange,
     #[error("duración o paso de agenda inválido")]
     InvalidDuration,
+    #[error("slug inválido: 3 a 60 minúsculas, dígitos o guiones")]
+    InvalidSlug,
     #[error("fecha u hora fuera de rango")]
     TimeOutOfRange,
     #[error(transparent)]

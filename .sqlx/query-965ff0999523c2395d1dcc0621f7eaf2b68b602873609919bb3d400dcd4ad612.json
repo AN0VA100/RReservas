@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tenants SET onboarding_status = 'published', is_published = true,\n                    updated_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "965ff0999523c2395d1dcc0621f7eaf2b68b602873609919bb3d400dcd4ad612"
+}

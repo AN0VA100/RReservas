@@ -2,7 +2,10 @@
 
 use std::{env, fs, net::SocketAddr, sync::Arc, time::Duration};
 
-use application::booking::{LegalDocument, LegalDocuments};
+use application::{
+    audit::AuditMetadata,
+    booking::{LegalDocument, LegalDocuments},
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use infrastructure::{
     crypto::{BlindIndex, EnvelopeCrypto, parse_key, random_bytes},
@@ -32,6 +35,7 @@ pub struct Config {
     pub bind: SocketAddr,
     pub state: SharedState,
     pub hold_expiry_interval: Duration,
+    pub availability_interval: Duration,
 }
 
 /// Textos legales definitivos por entorno; lo no definido usa el borrador.
@@ -66,6 +70,14 @@ fn documents() -> Result<LegalDocuments, ConfigError> {
         "LEGAL_SENSITIVE_VERSION",
         "LEGAL_SENSITIVE_TEXT",
     )?;
+    load(&mut documents.dpa, "LEGAL_DPA_VERSION", "LEGAL_DPA_TEXT")?;
+    // La versión queda en la auditoría: debe pasar su filtro de datos personales.
+    if AuditMetadata::default()
+        .with("dpa_version", documents.dpa.version.clone())
+        .is_err()
+    {
+        return Err(ConfigError::Invalid("LEGAL_DPA_VERSION"));
+    }
     Ok(documents)
 }
 
@@ -198,7 +210,12 @@ impl Config {
         if !(1..=3600).contains(&interval) {
             return Err(ConfigError::Invalid("HOLD_EXPIRY_INTERVAL_SECS"));
         }
+        let projection: u64 = optional("AVAILABILITY_INTERVAL_SECS", 10)?;
+        if !(1..=3600).contains(&projection) {
+            return Err(ConfigError::Invalid("AVAILABILITY_INTERVAL_SECS"));
+        }
         Ok(Self {
+            availability_interval: Duration::from_secs(projection),
             bind: optional("BIND_ADDR", SocketAddr::from(([127, 0, 0, 1], 8080)))?,
             state: Arc::new(state),
             hold_expiry_interval: Duration::from_secs(interval),

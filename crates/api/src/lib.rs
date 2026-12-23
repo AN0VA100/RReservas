@@ -11,10 +11,13 @@ use std::{sync::Arc, time::Instant};
 
 use application::{
     auth::AuthService,
+    availability::AvailabilityProjector,
     booking::{BookingService, LegalDocuments},
     break_glass::BreakGlassService,
     catalog::CatalogService,
+    directory::DirectoryService,
     expiry::HoldExpiry,
+    onboarding::OnboardingService,
     payments::PaymentService,
     reschedule::RescheduleService,
     self_service::SelfService,
@@ -28,7 +31,8 @@ use axum::{
 use domain::types::Audience;
 use infrastructure::{
     booking_store::PgBookingStore, break_glass_store::PgBreakGlassStore,
-    catalog_store::PgCatalogStore, payments::mock::MockPaymentProvider, store::PgAuthStore,
+    catalog_store::PgCatalogStore, directory_store::PgDirectoryStore,
+    onboarding_store::PgOnboardingStore, payments::mock::MockPaymentProvider, store::PgAuthStore,
     toolkit::CryptoToolkit,
 };
 use jiff::SignedDuration;
@@ -40,7 +44,12 @@ pub type Auth = AuthService<PgAuthStore, CryptoToolkit>;
 
 pub type Payments = PaymentService<PgBookingStore, CryptoToolkit, MockPaymentProvider>;
 
+pub type Onboarding = OnboardingService<PgOnboardingStore, CryptoToolkit, MockPaymentProvider>;
+
 pub struct AppState {
+    pub availability: AvailabilityProjector<PgBookingStore>,
+    pub directory: DirectoryService<PgDirectoryStore>,
+    pub onboarding: Onboarding,
     pub auth: Auth,
     pub break_glass: BreakGlassService<PgBreakGlassStore>,
     /// Orígenes aceptados en mutaciones con cookie (CSRF).
@@ -68,7 +77,16 @@ impl AppState {
     ) -> Self {
         let tools = Arc::new(tools);
         let bookings = Arc::new(PgBookingStore::new(pool.clone()));
+        let dpa = documents.dpa.clone();
         Self {
+            availability: AvailabilityProjector::new(Arc::clone(&bookings)),
+            directory: DirectoryService::new(Arc::new(PgDirectoryStore::new(pool.clone()))),
+            onboarding: OnboardingService::new(
+                Arc::new(PgOnboardingStore::new(pool.clone())),
+                Arc::clone(&tools),
+                Arc::clone(&payment_provider),
+                dpa,
+            ),
             auth: AuthService::new(Arc::new(auth_store), Arc::clone(&tools), refresh_ttl),
             break_glass: BreakGlassService::new(Arc::new(PgBreakGlassStore::new(pool.clone()))),
             allowed_origins,
@@ -104,6 +122,7 @@ impl Default for Zones {
             me: routes::me::router(),
             admin: routes::break_glass::admin()
                 .merge(routes::admin_finance::router())
+                .merge(routes::onboarding::admin())
                 .merge(routes::admin_catalog::router())
                 .merge(routes::admin_bookings::router()),
             platform: routes::break_glass::platform(),
@@ -130,6 +149,8 @@ pub fn router(state: SharedState, zones: Zones) -> Router {
     let api = Router::new()
         .nest("/auth", routes::auth::router())
         .merge(routes::public::router())
+        .merge(routes::directory::router())
+        .merge(routes::onboarding::signup())
         .merge(routes::manage::router())
         .merge(routes::webhooks::router())
         .nest("/me", guard(&state, zones.me, Audience::Customer))

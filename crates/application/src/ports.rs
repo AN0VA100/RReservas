@@ -1,6 +1,6 @@
 //! Puertos que implementa `infrastructure`.
 
-use std::future::Future;
+use std::{collections::BTreeMap, future::Future};
 
 use domain::{
     AccountId, BreakGlassGrantId, Clp, EncryptionKeyId, MemberId, PaymentId, SessionId, TenantId,
@@ -233,6 +233,11 @@ pub trait PaymentProvider: Send + Sync + 'static {
         &self,
         order: CheckoutOrder,
     ) -> impl Future<Output = InfraResult<Checkout>> + Send;
+    /// Comprueba contra el proveedor que las credenciales del local sirven.
+    fn verify_credentials(
+        &self,
+        credentials: &BTreeMap<String, Zeroizing<String>>,
+    ) -> impl Future<Output = InfraResult<bool>> + Send;
     /// `None` si la firma o el formato no son válidos.
     fn authenticate_webhook(
         &self,

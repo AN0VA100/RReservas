@@ -9,6 +9,7 @@ pub mod contact;
 pub mod error;
 pub mod ids;
 pub mod money;
+pub mod onboarding;
 pub mod payment;
 pub mod rbac;
 pub mod reschedule;

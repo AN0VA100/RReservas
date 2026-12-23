@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, resource_type, allocation_mode, max_capacity FROM resources\n          WHERE tenant_id = $1 AND is_active",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "resources",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "resource_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "resources",
+            "name": "resource_type"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "allocation_mode",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "resources",
+            "name": "allocation_mode"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "max_capacity",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "resources",
+            "name": "max_capacity"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b4cc0e577b3b690995fe22537b16cad103765afa6e1142908383a64ef9efaaf8"
+}

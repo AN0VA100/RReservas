@@ -33,8 +33,6 @@ const MAX_NOTES_CHARS: usize = 2_000;
 pub const JOB_BOOKING_CREATED: &str = "booking.created";
 pub const JOB_BOOKING_APPROVED: &str = "booking.approved";
 pub const JOB_BOOKING_REJECTED: &str = "booking.rejected";
-/// Recalcula `tenant_next_availability` (el consumidor llega en la Fase 5).
-pub const JOB_AVAILABILITY: &str = "availability.recompute";
 
 /// Texto legal vigente; se guarda su versión y SHA-256 con cada aceptación.
 #[derive(Debug, Clone)]
@@ -48,6 +46,8 @@ pub struct LegalDocuments {
     pub payment_non_refundable: LegalDocument,
     pub age_18_plus: LegalDocument,
     pub sensitive_data_processing: LegalDocument,
+    /// Contrato de encargo de tratamiento que acepta el `owner` del local.
+    pub dpa: LegalDocument,
 }
 
 impl Default for LegalDocuments {
@@ -64,6 +64,9 @@ impl Default for LegalDocuments {
             age_18_plus: draft("Declaro que tengo 18 años o más."),
             sensitive_data_processing: draft(
                 "Autorizo el tratamiento de los datos sensibles que entrego para esta atención.",
+            ),
+            dpa: draft(
+                "El local, como responsable, encarga a la plataforma el tratamiento de los datos de sus clientes.",
             ),
         }
     }
@@ -678,7 +681,6 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
         self.record_consents(&mut tx, id, &key, customer, &request, &quote)
             .await?;
         tx.enqueue(tenant, JOB_BOOKING_CREATED, row).await?;
-        tx.enqueue(tenant, JOB_AVAILABILITY, row).await?;
         tx.commit().await?;
 
         Ok(BookingCreated {
@@ -863,8 +865,6 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
         ))
         .await?;
         tx.enqueue(staff.tenant_id, JOB_BOOKING_APPROVED, id.as_uuid())
-            .await?;
-        tx.enqueue(staff.tenant_id, JOB_AVAILABILITY, id.as_uuid())
             .await?;
         tx.commit().await?;
         Ok(booking)

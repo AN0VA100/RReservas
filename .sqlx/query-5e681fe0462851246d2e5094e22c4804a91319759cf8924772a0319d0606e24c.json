@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT app.schedule_availability($1) AS \"done: String\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "done: String",
+        "type_info": "Void",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5e681fe0462851246d2e5094e22c4804a91319759cf8924772a0319d0606e24c"
+}

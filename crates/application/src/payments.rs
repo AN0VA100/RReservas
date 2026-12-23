@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::{
     AppError,
     audit::{AuditEntry, AuditMetadata},
-    booking::{JOB_AVAILABILITY, around, booking_target, check_free, member_entry, member_of},
+    booking::{around, booking_target, check_free, member_entry, member_of},
     booking_ports::*,
     payment_ports::*,
     ports::{
@@ -280,7 +280,6 @@ where
         .await?;
         tx.enqueue(tenant, JOB_BOOKING_CANCELLED_BY_CLIENT, id.as_uuid())
             .await?;
-        tx.enqueue(tenant, JOB_AVAILABILITY, id.as_uuid()).await?;
         tx.commit().await?;
         booking.status = status;
         Ok(booking)
@@ -334,8 +333,6 @@ where
             id.as_uuid(),
         ))
         .await?;
-        tx.enqueue(staff.tenant_id, JOB_AVAILABILITY, id.as_uuid())
-            .await?;
         tx.commit().await?;
         booking.status = status;
         Ok(booking)
@@ -374,8 +371,6 @@ where
             id.as_uuid(),
         )
         .await?;
-        tx.enqueue(staff.tenant_id, JOB_AVAILABILITY, id.as_uuid())
-            .await?;
         tx.commit().await?;
         booking.status = status;
         Ok(booking)
@@ -634,8 +629,6 @@ async fn confirmed<X: PaymentTx + Send>(
     tx.audit(&webhook_entry(tenant, "payment.paid", payment))
         .await?;
     tx.enqueue(tenant, JOB_BOOKING_CONFIRMED, booking.as_uuid())
-        .await?;
-    tx.enqueue(tenant, JOB_AVAILABILITY, booking.as_uuid())
         .await
 }
 

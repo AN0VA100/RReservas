@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tenants SET dpa_version_accepted = $2, dpa_accepted_at = now(),\n                    dpa_accepted_by_account_id = $3, updated_at = now()\n              WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "31ee451d29acf87edcf36a05a0ecdc05e515274265fa29198298e9bf90f20576"
+}

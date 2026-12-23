@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tenant_members (id, tenant_id, account_id, role, can_approve, status)\n             VALUES ($1, $2, $3, $4, $5, 'active')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "700e6b5c30e17a6eaf8a68c4c9848a7e5748615418dc44cc39abcaca22dd8e9b"
+}

@@ -29,6 +29,10 @@ pub enum AppError {
     PendingRescheduleExists,
     #[error("falta aceptar el consentimiento {0}")]
     ConsentRequired(&'static str),
+    #[error("faltan requisitos para publicar: {0}")]
+    NotPublishable(String),
+    #[error("el local necesita al menos un propietario activo")]
+    LastOwner,
     #[error("no encontrado")]
     NotFound,
     #[error("entrada inválida: {0}")]

@@ -35,12 +35,17 @@ async fn main() -> ExitCode {
         config.state.hold_expiry.clone(),
         config.hold_expiry_interval,
     );
+    let projector = workers::spawn_availability(
+        config.state.availability.clone(),
+        config.availability_interval,
+    );
     let app =
         router(config.state, Zones::default()).into_make_service_with_connect_info::<SocketAddr>();
     let served = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown)
         .await;
     worker.abort();
+    projector.abort();
     match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

@@ -6,7 +6,8 @@ use utoipa::{
 };
 
 use crate::routes::{
-    admin_bookings, admin_catalog, admin_finance, auth, break_glass, manage, me, public, webhooks,
+    admin_bookings, admin_catalog, admin_finance, auth, break_glass, directory, manage, me,
+    onboarding, public, webhooks,
 };
 
 struct Bearer;
@@ -47,6 +48,19 @@ impl Modify for Bearer {
         break_glass::platform_revoke,
         break_glass::owner_create,
         break_glass::owner_revoke,
+        directory::search,
+        directory::tenant,
+        onboarding::create_tenant,
+        onboarding::get_profile,
+        onboarding::put_profile,
+        onboarding::accept_dpa,
+        onboarding::put_integration,
+        onboarding::verify_integration,
+        onboarding::publish_checklist,
+        onboarding::publish,
+        onboarding::list_members,
+        onboarding::add_member,
+        onboarding::update_member,
         public::availability,
         public::create_booking,
         admin_bookings::list,

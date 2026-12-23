@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outbox_jobs\n                SET status = 'processing', locked_at = now(), locked_by = $2,\n                    attempts = attempts + 1, updated_at = now()\n              WHERE id IN (\n                    SELECT id FROM outbox_jobs\n                     WHERE tenant_id = $1 AND job_type = 'availability.recompute'\n                       AND ((status = 'pending' AND run_at <= now())\n                            OR (status = 'processing'\n                                AND locked_at < now() - interval '5 minutes'))\n                       FOR UPDATE SKIP LOCKED)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "659e8bbdd5d257be404ecd354491549fcdc18f3130b79c71b1ae468c4e22893b"
+}

@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tenants SET name = $2, slug = $3, category = $4, description = $5,\n                    address = $6, commune = $7, region = $8,\n                    location = CASE WHEN $9::float8 IS NULL THEN NULL\n                        ELSE ST_SetSRID(ST_MakePoint($10::float8, $9::float8), 4326)::geography END,\n                    timezone = $11, default_hold_minutes = $12, default_buffer_before_min = $13,\n                    default_buffer_after_min = $14, approval_payment_ttl_hours = $15,\n                    updated_at = now()\n              WHERE id = $1 AND (NOT is_published OR $16)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Float8",
+        "Float8",
+        "Text",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "13149de03e5f9e04a784469928df348055eada971f871da649f46bf06d8960c2"
+}

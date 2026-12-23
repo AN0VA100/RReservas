@@ -134,6 +134,15 @@ impl ScopedTx {
         Ok(Self(tx))
     }
 
+    /// Directorio público (SPEC §3.2): sin identidad ni local.
+    pub async fn begin_public(pool: &PgPool) -> Result<Self, sqlx::Error> {
+        let mut tx = pool.begin().await?;
+        sqlx::query!("SELECT set_config('app.scope', 'public', true)")
+            .fetch_one(&mut *tx)
+            .await?;
+        Ok(Self(tx))
+    }
+
     pub async fn commit(self) -> Result<(), sqlx::Error> {
         self.0.commit().await
     }

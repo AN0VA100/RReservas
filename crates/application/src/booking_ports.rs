@@ -13,7 +13,7 @@ use domain::{
     slots::{Buffers, TimeRange},
     types::{AllocationMode, ConsentType, DurationMode, PaymentMode, PrivacyPurpose},
 };
-use jiff::Timestamp;
+use jiff::{Timestamp, civil::Date};
 use uuid::Uuid;
 
 use crate::{
@@ -249,6 +249,15 @@ pub trait BookingStore: Send + Sync + 'static {
         service: ServiceId,
         window: TimeRange,
     ) -> impl Future<Output = StoreResult<Option<PublicSchedule>>> + Send;
+    /// Encola los locales publicados cuyo horizonte proyectado quedó corto o desfasado.
+    fn schedule_availability(
+        &self,
+        horizon_days: u8,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
+    /// Locales con un recálculo de disponibilidad vencido.
+    fn tenants_with_due_availability(
+        &self,
+    ) -> impl Future<Output = StoreResult<Vec<TenantId>>> + Send;
     /// Locales con holds o solicitudes vencidas.
     fn tenants_with_expirable_items(
         &self,
@@ -399,6 +408,29 @@ pub trait BookingTx {
         &mut self,
         booking: BookingId,
     ) -> impl Future<Output = StoreResult<Vec<SealedNote>>> + Send;
+
+    /// Toma el job de disponibilidad del local; `false` si no hay uno vencido.
+    fn claim_availability(
+        &mut self,
+        worker: &str,
+    ) -> impl Future<Output = StoreResult<bool>> + Send;
+    /// Sin efecto si un cambio posterior devolvió el job a `pending`.
+    fn finish_availability(&mut self, worker: &str)
+    -> impl Future<Output = StoreResult<()>> + Send;
+    /// Reintento con espera creciente; `dead_letter` al agotar los intentos.
+    fn fail_availability(
+        &mut self,
+        worker: &str,
+        error: &str,
+    ) -> impl Future<Output = StoreResult<()>> + Send;
+    /// Serializa los proyectores de un mismo local hasta el fin de la transacción.
+    fn lock_availability(&mut self) -> impl Future<Output = StoreResult<()>> + Send;
+    fn active_services(&mut self) -> impl Future<Output = StoreResult<Vec<ServiceConfig>>> + Send;
+    /// Reemplaza la proyección: una fila por fecha, con su primera hora libre si la hay.
+    fn replace_next_availability(
+        &mut self,
+        days: &[(Date, Option<Timestamp>)],
+    ) -> impl Future<Output = StoreResult<()>> + Send;
 
     fn audit(&mut self, entry: &AuditEntry) -> impl Future<Output = StoreResult<()>> + Send;
     /// Encola en `outbox_jobs`; el `payload` solo lleva identificadores.

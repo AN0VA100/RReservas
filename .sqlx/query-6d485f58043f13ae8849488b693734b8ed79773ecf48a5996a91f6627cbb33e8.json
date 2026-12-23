@@ -1,0 +1,160 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT m.id, m.account_id, m.role, m.can_approve, m.status, a.email_enc,\n                    k.id AS key_id, k.scope_type, k.scope_id, k.kek_version, k.algorithm,\n                    k.wrapped_dek\n               FROM tenant_members m\n               JOIN accounts a ON a.id = m.account_id\n               JOIN encryption_keys k ON k.id = a.key_id\n              WHERE m.tenant_id = $1 ORDER BY m.created_at, m.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tenant_members",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tenant_members",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tenant_members",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "can_approve",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tenant_members",
+            "name": "can_approve"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tenant_members",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "email_enc",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "email_enc"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "key_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "scope_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "scope_type"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "scope_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "scope_id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "kek_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "kek_version"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "algorithm",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "algorithm"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "wrapped_dek",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "wrapped_dek"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "6d485f58043f13ae8849488b693734b8ed79773ecf48a5996a91f6627cbb33e8"
+}

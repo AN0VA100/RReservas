@@ -2,7 +2,7 @@
 //! firmados con HMAC-SHA-256 como los de un proveedor real.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
@@ -112,6 +112,17 @@ impl PaymentProvider for MockPaymentProvider {
         Ok(Checkout {
             redirect_url: format!("mock://checkout/{}", order.reference),
         })
+    }
+
+    /// Acepta cualquier `api_key` no vacía salvo las que empiezan con `invalid`, para poder
+    /// probar el rechazo.
+    async fn verify_credentials(
+        &self,
+        credentials: &BTreeMap<String, Zeroizing<String>>,
+    ) -> Result<bool, InfraError> {
+        Ok(credentials
+            .get("api_key")
+            .is_some_and(|k| !k.is_empty() && !k.starts_with("invalid")))
     }
 
     fn authenticate_webhook(

@@ -1,0 +1,256 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT * FROM services WHERE tenant_id = $1 AND is_active ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "tenant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "duration_mode",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "duration_mode"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "min_duration_min",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "min_duration_min"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "max_duration_min",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "max_duration_min"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "step_min",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "step_min"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "buffer_before_min",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "buffer_before_min"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "buffer_after_min",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "buffer_after_min"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "price_clp",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "price_clp"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "deposit_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "deposit_type"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "deposit_value",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "deposit_value"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "allow_full_payment",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "allow_full_payment"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "requires_approval",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "requires_approval"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "requires_age_consent",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "requires_age_consent"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "allows_reference_images",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "allows_reference_images"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "max_reference_images",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "max_reference_images"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "may_collect_sensitive_data",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "may_collect_sensitive_data"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "is_active",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "is_active"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3d94a325a44979950ab1ea6391e272b94bcbfb6ae48860454012ba9e074bf593"
+}

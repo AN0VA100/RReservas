@@ -1,0 +1,113 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT i.id, i.credentials_enc, k.id AS key_id, k.scope_type, k.scope_id,\n                    k.kek_version, k.algorithm, k.wrapped_dek\n               FROM tenant_integrations i JOIN encryption_keys k ON k.id = i.key_id\n              WHERE i.tenant_id = $1 AND i.provider = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tenant_integrations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "credentials_enc",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "tenant_integrations",
+            "name": "credentials_enc"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "key_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "scope_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "scope_type"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "scope_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "scope_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "kek_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "kek_version"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "algorithm",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "algorithm"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "wrapped_dek",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "wrapped_dek"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "1aa06bc366e41f224b5cdfe1b5ea4ad4d5ef1c51bf162112605865d99e2e5881"
+}

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tenant_integrations SET status = 'unconfigured', credentials_enc = $3,\n                        webhook_secret_enc = $4, external_account_id = $5,\n                        last_verified_at = NULL, updated_at = now()\n                  WHERE tenant_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b06ea78a677b214c660d2dea3e14fe84c84d1b2e7c2a840c719041b8dab1edf9"
+}

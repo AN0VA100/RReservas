@@ -507,22 +507,6 @@ async fn write(
     Ok(done.map_err(app_error)?.rows_affected())
 }
 
-/// Encola el recálculo de disponibilidad cuando cambia la agenda o el catálogo.
-async fn recompute(conn: &mut PgConnection, tenant: Uuid) -> Result<(), AppError> {
-    sqlx::query!(
-        "INSERT INTO outbox_jobs (id, tenant_id, job_type, dedupe_key, payload, status, run_at)
-         VALUES ($1, $2, 'availability.recompute', $3, jsonb_build_object('tenant_id', $2::uuid),
-                 'pending', now())",
-        Uuid::new_v4(),
-        tenant,
-        format!("availability.recompute:{tenant}:{}", Uuid::new_v4()),
-    )
-    .execute(conn)
-    .await
-    .map_err(app_error)?;
-    Ok(())
-}
-
 impl CatalogStore for PgCatalogStore {
     async fn list(
         &self,
@@ -556,7 +540,6 @@ impl CatalogStore for PgCatalogStore {
         if write(&mut tx, context, id, item, update).await? == 0 {
             return Ok(false);
         }
-        recompute(&mut tx, context.staff.tenant_id.as_uuid()).await?;
         audit::append(&mut tx, &entry).await.map_err(app_error)?;
         tx.commit().await.map_err(app_error)?;
         Ok(true)
@@ -628,7 +611,6 @@ impl CatalogStore for PgCatalogStore {
         if done.map_err(app_error)?.rows_affected() == 0 {
             return Ok(false);
         }
-        recompute(&mut tx, tenant).await?;
         audit::append(&mut tx, &entry).await.map_err(app_error)?;
         tx.commit().await.map_err(app_error)?;
         Ok(true)

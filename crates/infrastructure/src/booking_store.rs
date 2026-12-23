@@ -10,7 +10,7 @@ use domain::{
     slots::{AvailabilityRule, Buffers, TimeRange},
     types::KeyScope,
 };
-use jiff::Timestamp;
+use jiff::{Timestamp, civil::Date};
 use jiff_sqlx::ToSqlx;
 use serde_json::json;
 use sqlx::{Acquire, PgPool};
@@ -387,6 +387,37 @@ impl BookingStore for PgBookingStore {
             requirements,
             agenda,
         }))
+    }
+
+    async fn schedule_availability(&self, horizon_days: u8) -> Result<(), AppError> {
+        let mut tx = self.pool.begin().await.map_err(app_error)?;
+        sqlx::query!("SELECT set_config('app.scope', 'system_worker', true)")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(app_error)?;
+        sqlx::query!(
+            r#"SELECT app.schedule_availability($1) AS "done: String""#,
+            i32::from(horizon_days),
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(app_error)?;
+        tx.commit().await.map_err(app_error)
+    }
+
+    async fn tenants_with_due_availability(&self) -> Result<Vec<TenantId>, AppError> {
+        let mut tx = self.pool.begin().await.map_err(app_error)?;
+        sqlx::query!("SELECT set_config('app.scope', 'system_worker', true)")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(app_error)?;
+        let ids = sqlx::query_scalar!(
+            r#"SELECT t AS "id!" FROM app.tenants_with_due_availability() AS t"#
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(app_error)?;
+        Ok(ids.into_iter().map(TenantId::from_uuid).collect())
     }
 
     async fn tenants_with_expirable_items(&self) -> Result<Vec<TenantId>, AppError> {
@@ -1147,6 +1178,119 @@ impl BookingTx for PgBookingTx {
         .collect()
     }
 
+    async fn claim_availability(&mut self, worker: &str) -> Result<bool, AppError> {
+        let tenant = self.tenant()?;
+        let done = sqlx::query!(
+            "UPDATE outbox_jobs
+                SET status = 'processing', locked_at = now(), locked_by = $2,
+                    attempts = attempts + 1, updated_at = now()
+              WHERE id IN (
+                    SELECT id FROM outbox_jobs
+                     WHERE tenant_id = $1 AND job_type = 'availability.recompute'
+                       AND ((status = 'pending' AND run_at <= now())
+                            OR (status = 'processing'
+                                AND locked_at < now() - interval '5 minutes'))
+                       FOR UPDATE SKIP LOCKED)",
+            tenant,
+            worker,
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(app_error)?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    async fn finish_availability(&mut self, worker: &str) -> Result<(), AppError> {
+        let tenant = self.tenant()?;
+        sqlx::query!(
+            "UPDATE outbox_jobs
+                SET status = 'done', locked_at = NULL, locked_by = NULL, updated_at = now()
+              WHERE tenant_id = $1 AND job_type = 'availability.recompute'
+                AND status = 'processing' AND locked_by = $2",
+            tenant,
+            worker,
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(app_error)?;
+        Ok(())
+    }
+
+    async fn fail_availability(&mut self, worker: &str, error: &str) -> Result<(), AppError> {
+        let tenant = self.tenant()?;
+        sqlx::query!(
+            "UPDATE outbox_jobs
+                SET status = CASE WHEN attempts >= max_attempts THEN 'dead_letter'
+                                  ELSE 'pending' END,
+                    run_at = now() + attempts * interval '1 minute', last_error = $3,
+                    locked_at = NULL, locked_by = NULL, updated_at = now()
+              WHERE tenant_id = $1 AND job_type = 'availability.recompute'
+                AND status = 'processing' AND locked_by = $2",
+            tenant,
+            worker,
+            error,
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(app_error)?;
+        Ok(())
+    }
+
+    async fn lock_availability(&mut self) -> Result<(), AppError> {
+        let tenant = self.tenant()?;
+        sqlx::query!(
+            r#"SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 0))::text AS "done""#,
+            tenant,
+        )
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(app_error)?;
+        Ok(())
+    }
+
+    async fn active_services(&mut self) -> Result<Vec<ServiceConfig>, AppError> {
+        let tenant = self.tenant()?;
+        sqlx::query!(
+            "SELECT * FROM services WHERE tenant_id = $1 AND is_active ORDER BY id",
+            tenant,
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(app_error)?
+        .into_iter()
+        .map(|row| Ok(service_config!(row)))
+        .collect()
+    }
+
+    async fn replace_next_availability(
+        &mut self,
+        days: &[(Date, Option<Timestamp>)],
+    ) -> Result<(), AppError> {
+        let tenant = self.tenant()?;
+        sqlx::query!(
+            "DELETE FROM tenant_next_availability WHERE tenant_id = $1",
+            tenant,
+        )
+        .execute(&mut *self.tx)
+        .await
+        .map_err(app_error)?;
+        for (date, earliest) in days {
+            sqlx::query!(
+                "INSERT INTO tenant_next_availability
+                     (tenant_id, local_date, has_available_slot, earliest_slot_at, updated_at)
+                 VALUES ($1, $2, $3, $4, now())",
+                tenant,
+                date.to_sqlx() as _,
+                earliest.is_some(),
+                earliest.map(ToSqlx::to_sqlx) as _,
+            )
+            .execute(&mut *self.tx)
+            .await
+            .map_err(app_error)?;
+        }
+        Ok(())
+    }
+
     async fn audit(&mut self, entry: &AuditEntry) -> Result<(), AppError> {
         audit::append(&mut self.tx, entry)
             .await
@@ -1176,7 +1320,7 @@ impl BookingTx for PgBookingTx {
     }
 }
 
-fn scope_of_key(value: Option<&str>) -> Result<KeyScope, AppError> {
+pub(crate) fn scope_of_key(value: Option<&str>) -> Result<KeyScope, AppError> {
     value.map_or_else(|| Err(corrupt("scope_type")), parse)
 }
 
