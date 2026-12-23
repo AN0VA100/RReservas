@@ -1,0 +1,134 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, severity, summary, affected_tenant_ids, affected_data_categories,\n                      detected_at AS \"detected_at: jiff_sqlx::Timestamp\",\n                      contained_at AS \"contained_at: jiff_sqlx::Timestamp\",\n                      authority_notified_at AS \"authority_notified_at: jiff_sqlx::Timestamp\",\n                      subjects_notified_at AS \"subjects_notified_at: jiff_sqlx::Timestamp\",\n                      status\n                 FROM security_incidents ORDER BY detected_at DESC, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "security_incidents",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "severity",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "security_incidents",
+            "name": "severity"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "summary",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "security_incidents",
+            "name": "summary"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "affected_tenant_ids",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "security_incidents",
+            "name": "affected_tenant_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "affected_data_categories",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "security_incidents",
+            "name": "affected_data_categories"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "detected_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "security_incidents",
+            "name": "detected_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "contained_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "security_incidents",
+            "name": "contained_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "authority_notified_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "security_incidents",
+            "name": "authority_notified_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "subjects_notified_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "security_incidents",
+            "name": "subjects_notified_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "security_incidents",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "92d8dc984c9d68353e95dc09135b8934925fc93618ed14774e86a5825df531cf"
+}

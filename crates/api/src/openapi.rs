@@ -6,8 +6,8 @@ use utoipa::{
 };
 
 use crate::routes::{
-    admin_bookings, admin_catalog, admin_finance, auth, break_glass, directory, manage, me,
-    onboarding, public, webhooks,
+    admin_bookings, admin_catalog, admin_finance, attachments, auth, break_glass, directory,
+    manage, me, onboarding, privacy, public, webhooks,
 };
 
 struct Bearer;
@@ -93,6 +93,28 @@ impl Modify for Bearer {
         me::refund,
         me::payment,
         webhooks::mock,
+        attachments::presign,
+        attachments::confirm,
+        attachments::list,
+        attachments::download,
+        privacy::consents,
+        privacy::revoke,
+        privacy::my_requests,
+        privacy::create_request,
+        privacy::my_export,
+        privacy::tenant_requests,
+        privacy::tenant_create_request,
+        privacy::tenant_update_request,
+        privacy::tenant_execute,
+        privacy::tenant_export,
+        privacy::retention,
+        privacy::set_retention,
+        privacy::customers,
+        privacy::export_customers,
+        privacy::incidents,
+        privacy::create_incident,
+        privacy::processors,
+        privacy::create_processor,
         admin_catalog::resources::list,
         admin_catalog::resources::create,
         admin_catalog::resources::update,

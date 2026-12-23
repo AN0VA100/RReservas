@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n                   SELECT 1 FROM bookings b\n                    WHERE b.id = ANY($1) AND (\n                        b.status IN ('pending_approval','pending_payment','confirmed',\n                                     'checked_in')\n                        -- Cancelada por el local: el cliente aún elige entre hora o reembolso.\n                        OR (b.status = 'cancelled_by_tenant'\n                            AND EXISTS (SELECT 1 FROM payments p\n                                         WHERE p.booking_id = b.id AND p.status = 'paid')\n                            AND NOT EXISTS (SELECT 1 FROM refund_records r\n                                             WHERE r.booking_id = b.id))\n                        OR EXISTS (SELECT 1 FROM refund_records r\n                                    WHERE r.booking_id = b.id AND r.status <> 'processed'))\n               ) AS \"pending!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pending!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5fef050847b8e6b7b22f5997e70f373a9b5f8fb1aa6339d2dffd62b664ae40d1"
+}

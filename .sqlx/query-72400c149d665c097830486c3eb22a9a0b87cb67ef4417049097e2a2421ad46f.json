@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (EXISTS (SELECT 1 FROM payments WHERE booking_id = ANY($1))\n                    OR EXISTS (SELECT 1 FROM booking_consents WHERE booking_id = ANY($1)))\n                      AS \"retained!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "retained!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "72400c149d665c097830486c3eb22a9a0b87cb67ef4417049097e2a2421ad46f"
+}

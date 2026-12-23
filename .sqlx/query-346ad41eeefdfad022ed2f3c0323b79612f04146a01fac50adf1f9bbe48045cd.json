@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE booking_attachments\n                SET status = 'ready', mime_type = $2, size_bytes = $3, width_px = $4,\n                    height_px = $5, sha256 = $6\n              WHERE id = $1 AND status = 'processing'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "346ad41eeefdfad022ed2f3c0323b79612f04146a01fac50adf1f9bbe48045cd"
+}

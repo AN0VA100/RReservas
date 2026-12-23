@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outbox_jobs\n                SET status = 'pending', attempts = 0, locked_at = NULL, locked_by = NULL,\n                    run_at = now() + make_interval(secs => $2), updated_at = now()\n              WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c761bceed623330893c31522743b34ad58e8df9df02dff30e19d46914dce3822"
+}

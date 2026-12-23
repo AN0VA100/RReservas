@@ -1,6 +1,6 @@
 //! Configuración por variables de entorno. Cualquier valor ausente o inválido impide arrancar.
 
-use std::{env, fs, net::SocketAddr, sync::Arc, time::Duration};
+use std::{env, fs, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use application::{
     audit::AuditMetadata,
@@ -13,6 +13,7 @@ use infrastructure::{
     passkey::PasskeyEngine,
     password::{Argon2Hasher, Argon2Settings},
     payments::mock::MockPaymentProvider,
+    storage::{LocalStorageProvider, S3Settings, S3StorageProvider, Storage},
     store::PgAuthStore,
     toolkit::CryptoToolkit,
 };
@@ -36,6 +37,12 @@ pub struct Config {
     pub state: SharedState,
     pub hold_expiry_interval: Duration,
     pub availability_interval: Duration,
+    pub privacy_interval: Duration,
+    pub retention_interval: Duration,
+    pub storage: Arc<Storage>,
+    /// Solo con almacenamiento local: dónde escucha su servidor de archivos.
+    pub storage_bind: Option<SocketAddr>,
+    pub allowed_origins: Vec<String>,
 }
 
 /// Textos legales definitivos por entorno; lo no definido usa el borrador.
@@ -140,6 +147,78 @@ fn payment_provider() -> Result<MockPaymentProvider, ConfigError> {
     Ok(MockPaymentProvider::new(secret))
 }
 
+fn host_of(url: &str) -> Option<String> {
+    url::Url::parse(url)
+        .ok()?
+        .host_str()
+        .map(str::to_ascii_lowercase)
+}
+
+/// Proveedor de archivos y, si es local, la dirección de su servidor.
+fn storage(allowed_origins: &[String]) -> Result<(Storage, Option<SocketAddr>), ConfigError> {
+    // Las descargas salen de un dominio donde el navegador no envía cookies de la aplicación.
+    let separate = |url: &str, name: &'static str| {
+        let host = host_of(url).ok_or(ConfigError::Invalid(name))?;
+        if allowed_origins
+            .iter()
+            .any(|o| host_of(o).as_ref() == Some(&host))
+        {
+            return Err(ConfigError::Invalid(name));
+        }
+        Ok(())
+    };
+    match optional("STORAGE_PROVIDER", "local".to_owned())?.as_str() {
+        "local" => {
+            let public = optional(
+                "LOCAL_STORAGE_PUBLIC_URL",
+                "http://127.0.0.1:8081".to_owned(),
+            )?;
+            separate(&public, "LOCAL_STORAGE_PUBLIC_URL")?;
+            let secret = match env::var("LOCAL_STORAGE_SECRET") {
+                Ok(v) if v.len() >= 32 => Zeroizing::new(v.into_bytes()),
+                Ok(v) if !v.is_empty() => {
+                    return Err(ConfigError::Invalid("LOCAL_STORAGE_SECRET"));
+                }
+                _ => Zeroizing::new(
+                    random_bytes::<32>()
+                        .map_err(|_| ConfigError::Invalid("LOCAL_STORAGE_SECRET"))?
+                        .to_vec(),
+                ),
+            };
+            let root: PathBuf = optional("LOCAL_STORAGE_PATH", PathBuf::from("./var/storage"))?;
+            let provider = LocalStorageProvider::new(root, &public, secret)
+                .map_err(|_| ConfigError::Invalid("LOCAL_STORAGE_PUBLIC_URL"))?;
+            let bind = optional(
+                "LOCAL_STORAGE_BIND",
+                SocketAddr::from(([127, 0, 0, 1], 8081)),
+            )?;
+            Ok((Storage::Local(provider), Some(bind)))
+        }
+        "s3" => {
+            let endpoint = required("S3_ENDPOINT")?;
+            separate(&endpoint, "S3_ENDPOINT")?;
+            let provider = S3StorageProvider::new(S3Settings {
+                endpoint,
+                region: optional("S3_REGION", "auto".to_owned())?,
+                bucket: required("S3_BUCKET")?,
+                access_key_id: required("S3_ACCESS_KEY_ID")?,
+                secret_access_key: Zeroizing::new(required("S3_SECRET_ACCESS_KEY")?),
+            })
+            .map_err(|_| ConfigError::Invalid("S3_ENDPOINT"))?;
+            Ok((Storage::S3(provider), None))
+        }
+        _ => Err(ConfigError::Invalid("STORAGE_PROVIDER")),
+    }
+}
+
+fn seconds(name: &'static str, default: u64, max: u64) -> Result<Duration, ConfigError> {
+    let value = optional(name, default)?;
+    if !(1..=max).contains(&value) {
+        return Err(ConfigError::Invalid(name));
+    }
+    Ok(Duration::from_secs(value))
+}
+
 fn jwt() -> Result<JwtKeys, ConfigError> {
     let path = required("JWT_ED25519_PRIVATE_KEY_PATH")?;
     let pem = Zeroizing::new(
@@ -197,15 +276,23 @@ impl Config {
             .map(|o| o.trim().to_owned())
             .filter(|o| !o.is_empty())
             .collect();
-        let state = AppState::new(
+        let (files, storage_bind) = storage(&allowed_origins)?;
+        let files = Arc::new(files);
+        let response_days: u32 = optional("ARSOP_RESPONSE_DAYS", 30)?;
+        if !(1..=90).contains(&response_days) {
+            return Err(ConfigError::Invalid("ARSOP_RESPONSE_DAYS"));
+        }
+        let mut state = AppState::new(
             pool.clone(),
             PgAuthStore::new(pool),
             tools,
             SignedDuration::from_hours(refresh_days * 24),
             documents()?,
-            allowed_origins,
+            allowed_origins.clone(),
             Arc::new(payment_provider()?),
+            Arc::clone(&files),
         );
+        state.privacy = state.privacy.with_response_days(response_days);
         let interval: u64 = optional("HOLD_EXPIRY_INTERVAL_SECS", 30)?;
         if !(1..=3600).contains(&interval) {
             return Err(ConfigError::Invalid("HOLD_EXPIRY_INTERVAL_SECS"));
@@ -215,6 +302,11 @@ impl Config {
             return Err(ConfigError::Invalid("AVAILABILITY_INTERVAL_SECS"));
         }
         Ok(Self {
+            privacy_interval: seconds("PRIVACY_JOBS_INTERVAL_SECS", 15, 3_600)?,
+            retention_interval: seconds("RETENTION_INTERVAL_SECS", 86_400, 86_400)?,
+            storage: files,
+            storage_bind,
+            allowed_origins,
             availability_interval: Duration::from_secs(projection),
             bind: optional("BIND_ADDR", SocketAddr::from(([127, 0, 0, 1], 8080)))?,
             state: Arc::new(state),

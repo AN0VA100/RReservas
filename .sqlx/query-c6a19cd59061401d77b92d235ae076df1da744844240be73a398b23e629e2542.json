@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.id FROM bookings b\n               JOIN encryption_keys k ON k.id = b.subject_key_id\n              WHERE b.tenant_id = $1 AND b.status IN ('expired','rejected')\n                AND b.updated_at < $2\n                AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.booking_id = b.id\n                                   AND p.status NOT IN ('initiated','failed'))\n                -- Solo mientras quede algo que borrar.\n                AND (b.guest_email_bidx IS NOT NULL OR b.guest_phone_bidx IS NOT NULL\n                     OR b.guest_name_enc IS NOT NULL OR b.customer_notes_enc IS NOT NULL\n                     OR EXISTS (SELECT 1 FROM booking_attachments a\n                                 WHERE a.booking_id = b.id AND a.status <> 'deleted')\n                     OR EXISTS (SELECT 1 FROM booking_sensitive_notes n\n                                 WHERE n.booking_id = b.id AND n.shredded_at IS NULL))\n              ORDER BY b.id LIMIT 500",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c6a19cd59061401d77b92d235ae076df1da744844240be73a398b23e629e2542"
+}

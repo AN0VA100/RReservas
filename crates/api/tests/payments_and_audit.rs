@@ -66,6 +66,7 @@ async fn fixture() -> Fixture {
         LegalDocuments::default(),
         vec![ORIGIN.to_owned()],
         Arc::clone(&provider),
+        common::storage(),
     ));
     let app = App {
         router: router(state.clone(), Zones::default()),

@@ -1,0 +1,129 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.id, c.tenant_id, c.booking_id, c.purpose, c.granted, c.supersedes_id,\n                      c.policy_version, c.text_sha256,\n                      c.recorded_at AS \"recorded_at: jiff_sqlx::Timestamp\",\n                      (c.granted AND NOT EXISTS (SELECT 1 FROM privacy_consents r\n                                                  WHERE r.supersedes_id = c.id)) AS \"effective!\"\n                 FROM privacy_consents c ORDER BY c.recorded_at DESC, c.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "privacy_consents",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "privacy_consents",
+            "name": "tenant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "booking_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "privacy_consents",
+            "name": "booking_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "purpose",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "privacy_consents",
+            "name": "purpose"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "granted",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "privacy_consents",
+            "name": "granted"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "supersedes_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "privacy_consents",
+            "name": "supersedes_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "policy_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "privacy_consents",
+            "name": "policy_version"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "text_sha256",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "privacy_consents",
+            "name": "text_sha256"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "recorded_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "privacy_consents",
+            "name": "recorded_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "effective!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "73acf4656fe2af737046908884b00fa06fbcec602bed0dc752a4d82aeac86636"
+}

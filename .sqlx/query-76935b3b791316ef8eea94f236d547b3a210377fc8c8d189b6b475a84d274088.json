@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE booking_sensitive_notes\n                SET content_enc = NULL, shredded_at = COALESCE(shredded_at, now()),\n                    updated_at = now()\n              WHERE booking_id = ANY($1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "76935b3b791316ef8eea94f236d547b3a210377fc8c8d189b6b475a84d274088"
+}

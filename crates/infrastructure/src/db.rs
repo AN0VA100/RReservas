@@ -35,6 +35,8 @@ pub enum Scope {
     Worker {
         tenant_id: TenantId,
     },
+    /// Worker sin local (cuenta global y plataforma).
+    System,
     /// Alta de una reserva; `booking_id` se genera antes de insertar.
     Create {
         tenant_id: TenantId,
@@ -96,6 +98,7 @@ impl Scope {
                 ("app.break_glass_grant_id", grant_id.to_string()),
             ],
             Self::Worker { tenant_id } => vec![scope("system_worker"), tenant(tenant_id)],
+            Self::System => vec![scope("system_worker")],
             Self::Identity { account_id } => vec![scope("customer"), account(account_id)],
             Self::Create {
                 tenant_id,

@@ -3,6 +3,8 @@
 use std::time::Duration;
 
 use application::{availability::AvailabilityProjector, expiry::HoldExpiry};
+
+use crate::Privacy;
 use infrastructure::booking_store::PgBookingStore;
 use tokio::task::JoinHandle;
 
@@ -43,6 +45,47 @@ pub fn spawn_availability(
                 }
                 Ok(_) => {}
                 Err(error) => tracing::error!(%error, "availability falló"),
+            }
+        }
+    })
+}
+
+/// `privacy`: exportaciones y supresiones de cuenta encoladas en `outbox_jobs`.
+pub fn spawn_privacy_jobs(privacy: Privacy, every: Duration) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(every);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticks.tick().await;
+            match privacy.run_jobs().await {
+                Ok(pass) if pass.failed > 0 => {
+                    tracing::error!(failed = pass.failed, "privacy: trabajos con error");
+                }
+                Ok(_) => {}
+                Err(error) => tracing::error!(%error, "privacy falló"),
+            }
+        }
+    })
+}
+
+/// `retention_worker`: aplica `retention_policies` (diario; también al arrancar).
+pub fn spawn_retention(privacy: Privacy, every: Duration) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(every);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticks.tick().await;
+            match privacy.run_retention().await {
+                Ok(pass) => tracing::info!(
+                    attachments = pass.attachments,
+                    notes = pass.notes,
+                    drafts = pass.drafts,
+                    sessions = pass.sessions,
+                    exports = pass.exports,
+                    failed = pass.failed,
+                    "retención aplicada"
+                ),
+                Err(error) => tracing::error!(%error, "retention falló"),
             }
         }
     })

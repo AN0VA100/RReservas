@@ -5,11 +5,13 @@ pub mod error;
 pub mod extract;
 pub mod openapi;
 mod routes;
+pub mod storage_server;
 pub mod workers;
 
 use std::{sync::Arc, time::Instant};
 
 use application::{
+    attachments::AttachmentService,
     auth::AuthService,
     availability::AvailabilityProjector,
     booking::{BookingService, LegalDocuments},
@@ -19,6 +21,7 @@ use application::{
     expiry::HoldExpiry,
     onboarding::OnboardingService,
     payments::PaymentService,
+    privacy::PrivacyService,
     reschedule::RescheduleService,
     self_service::SelfService,
 };
@@ -31,9 +34,9 @@ use axum::{
 use domain::types::Audience;
 use infrastructure::{
     booking_store::PgBookingStore, break_glass_store::PgBreakGlassStore,
-    catalog_store::PgCatalogStore, directory_store::PgDirectoryStore,
-    onboarding_store::PgOnboardingStore, payments::mock::MockPaymentProvider, store::PgAuthStore,
-    toolkit::CryptoToolkit,
+    catalog_store::PgCatalogStore, directory_store::PgDirectoryStore, image::RasterSanitizer,
+    onboarding_store::PgOnboardingStore, payments::mock::MockPaymentProvider, storage::Storage,
+    store::PgAuthStore, toolkit::CryptoToolkit,
 };
 use jiff::SignedDuration;
 use sqlx::PgPool;
@@ -46,7 +49,13 @@ pub type Payments = PaymentService<PgBookingStore, CryptoToolkit, MockPaymentPro
 
 pub type Onboarding = OnboardingService<PgOnboardingStore, CryptoToolkit, MockPaymentProvider>;
 
+pub type Attachments = AttachmentService<PgBookingStore, CryptoToolkit, Storage, RasterSanitizer>;
+
+pub type Privacy = PrivacyService<PgBookingStore, CryptoToolkit, Storage>;
+
 pub struct AppState {
+    pub attachments: Attachments,
+    pub privacy: Privacy,
     pub availability: AvailabilityProjector<PgBookingStore>,
     pub directory: DirectoryService<PgDirectoryStore>,
     pub onboarding: Onboarding,
@@ -66,6 +75,10 @@ pub struct AppState {
 impl AppState {
     /// Arma los servicios sobre un mismo *pool* de `app_runtime`.
     #[must_use]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "raíz de composición: solo cablea"
+    )]
     pub fn new(
         pool: PgPool,
         auth_store: PgAuthStore,
@@ -74,11 +87,20 @@ impl AppState {
         documents: LegalDocuments,
         allowed_origins: Vec<String>,
         payment_provider: Arc<MockPaymentProvider>,
+        storage: Arc<Storage>,
     ) -> Self {
         let tools = Arc::new(tools);
         let bookings = Arc::new(PgBookingStore::new(pool.clone()));
         let dpa = documents.dpa.clone();
         Self {
+            attachments: AttachmentService::new(
+                Arc::clone(&bookings),
+                Arc::clone(&tools),
+                Arc::clone(&storage),
+                Arc::new(RasterSanitizer::default()),
+                documents.sensitive_data_processing.clone(),
+            ),
+            privacy: PrivacyService::new(Arc::clone(&bookings), Arc::clone(&tools), storage),
             availability: AvailabilityProjector::new(Arc::clone(&bookings)),
             directory: DirectoryService::new(Arc::new(PgDirectoryStore::new(pool.clone()))),
             onboarding: OnboardingService::new(
@@ -119,13 +141,15 @@ pub struct Zones {
 impl Default for Zones {
     fn default() -> Self {
         Self {
-            me: routes::me::router(),
+            me: routes::me::router().merge(routes::privacy::me()),
             admin: routes::break_glass::admin()
                 .merge(routes::admin_finance::router())
                 .merge(routes::onboarding::admin())
                 .merge(routes::admin_catalog::router())
-                .merge(routes::admin_bookings::router()),
-            platform: routes::break_glass::platform(),
+                .merge(routes::admin_bookings::router())
+                .merge(routes::attachments::admin())
+                .merge(routes::privacy::admin()),
+            platform: routes::break_glass::platform().merge(routes::privacy::platform()),
         }
     }
 }
@@ -149,6 +173,7 @@ pub fn router(state: SharedState, zones: Zones) -> Router {
     let api = Router::new()
         .nest("/auth", routes::auth::router())
         .merge(routes::public::router())
+        .merge(routes::attachments::public())
         .merge(routes::directory::router())
         .merge(routes::onboarding::signup())
         .merge(routes::manage::router())

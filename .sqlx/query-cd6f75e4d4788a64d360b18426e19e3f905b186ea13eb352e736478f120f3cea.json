@@ -1,0 +1,148 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, tenant_id, account_id, subject_booking_id, request_type, status,\n                      received_at AS \"received_at: jiff_sqlx::Timestamp\",\n                      legal_due_at AS \"legal_due_at: jiff_sqlx::Timestamp\",\n                      completed_at AS \"completed_at: jiff_sqlx::Timestamp\",\n                      resolution_summary, export_storage_key\n                 FROM data_subject_requests WHERE $1::uuid IS NULL OR id = $1\n                ORDER BY received_at DESC, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "data_subject_requests",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "data_subject_requests",
+            "name": "tenant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "data_subject_requests",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "subject_booking_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "data_subject_requests",
+            "name": "subject_booking_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "request_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "data_subject_requests",
+            "name": "request_type"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "data_subject_requests",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "received_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "data_subject_requests",
+            "name": "received_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "legal_due_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "data_subject_requests",
+            "name": "legal_due_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "completed_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "data_subject_requests",
+            "name": "completed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "resolution_summary",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "data_subject_requests",
+            "name": "resolution_summary"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "export_storage_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "data_subject_requests",
+            "name": "export_storage_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "cd6f75e4d4788a64d360b18426e19e3f905b186ea13eb352e736478f120f3cea"
+}

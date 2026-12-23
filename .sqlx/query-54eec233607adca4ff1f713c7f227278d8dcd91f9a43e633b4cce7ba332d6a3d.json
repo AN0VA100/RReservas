@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE data_subject_requests\n                SET status = $2,\n                    resolution_summary = COALESCE($3, resolution_summary),\n                    export_storage_key = COALESCE($4, export_storage_key),\n                    completed_at = CASE WHEN $2 IN ('completed',\n                        'partially_completed_legal_retention', 'rejected') THEN now() END\n              WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "54eec233607adca4ff1f713c7f227278d8dcd91f9a43e633b4cce7ba332d6a3d"
+}

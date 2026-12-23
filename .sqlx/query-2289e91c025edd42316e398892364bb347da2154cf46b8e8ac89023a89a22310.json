@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO retention_policies (id, tenant_id, data_category, retention_days,\n                 max_allowed_days) VALUES ($1, $2, $3, $4, $4)\n             ON CONFLICT (tenant_id, data_category)\n             DO UPDATE SET retention_days = EXCLUDED.retention_days",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2289e91c025edd42316e398892364bb347da2154cf46b8e8ac89023a89a22310"
+}

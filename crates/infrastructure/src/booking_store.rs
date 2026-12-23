@@ -88,6 +88,7 @@ macro_rules! service_config {
             allow_full_payment: r.allow_full_payment,
             requires_approval: r.requires_approval,
             requires_age_consent: r.requires_age_consent,
+            allows_reference_images: r.allows_reference_images,
             may_collect_sensitive_data: r.may_collect_sensitive_data,
         }
     }};
@@ -225,6 +226,8 @@ impl BookingStore for PgBookingStore {
                 None,
             ),
             TxContext::Worker { tenant_id } => (Scope::Worker { tenant_id }, Some(tenant_id)),
+            TxContext::System => (Scope::System, None),
+            TxContext::Platform { account_id } => (Scope::Platform { account_id }, None),
         };
         let tx = ScopedTx::begin(&self.pool, scope)
             .await
@@ -276,6 +279,7 @@ impl BookingStore for PgBookingStore {
                       allow_full_payment AS "allow_full_payment!",
                       requires_approval AS "requires_approval!",
                       requires_age_consent AS "requires_age_consent!",
+                      allows_reference_images AS "allows_reference_images!",
                       may_collect_sensitive_data AS "may_collect_sensitive_data!"
                  FROM public_service_config($1, $2)"#,
             tenant_id,
@@ -470,7 +474,7 @@ impl BookingTx for PgBookingTx {
             "SELECT id, name, duration_mode, min_duration_min, max_duration_min, step_min,
                     buffer_before_min, buffer_after_min, price_clp, deposit_type, deposit_value,
                     allow_full_payment, requires_approval, requires_age_consent,
-                    may_collect_sensitive_data
+                    allows_reference_images, may_collect_sensitive_data
                FROM services WHERE tenant_id = $1 AND id = $2 AND is_active",
             tenant,
             id.as_uuid(),
@@ -692,20 +696,38 @@ impl BookingTx for PgBookingTx {
         fresh: WrappedKey,
     ) -> Result<WrappedKey, AppError> {
         let tenant = self.tenant()?;
-        if let Some(key) = linked_key(&mut self.tx, tenant, customer).await? {
-            return Ok(key);
-        }
+        let existing = linked_key(&mut self.tx, tenant, customer).await?;
+        let shredded = match existing {
+            Some(key) if key.wrapped.is_some() => return Ok(key),
+            // Destruida por una supresión en este local: si vuelve a reservar, estrena clave.
+            Some(key) => Some(key.id),
+            None => None,
+        };
         self.insert_key(&fresh).await?;
-        sqlx::query!(
-            "INSERT INTO tenant_customers (tenant_id, customer_id, key_id) VALUES ($1, $2, $3)
-             ON CONFLICT (tenant_id, customer_id) DO NOTHING",
-            tenant,
-            customer.as_uuid(),
-            fresh.id.as_uuid(),
-        )
-        .execute(&mut *self.tx)
-        .await
-        .map_err(app_error)?;
+        if let Some(old) = shredded {
+            sqlx::query!(
+                "UPDATE tenant_customers SET key_id = $4, updated_at = now()
+                  WHERE tenant_id = $1 AND customer_id = $2 AND key_id = $3",
+                tenant,
+                customer.as_uuid(),
+                old.as_uuid(),
+                fresh.id.as_uuid(),
+            )
+            .execute(&mut *self.tx)
+            .await
+            .map_err(app_error)?;
+        } else {
+            sqlx::query!(
+                "INSERT INTO tenant_customers (tenant_id, customer_id, key_id)
+                 VALUES ($1, $2, $3) ON CONFLICT (tenant_id, customer_id) DO NOTHING",
+                tenant,
+                customer.as_uuid(),
+                fresh.id.as_uuid(),
+            )
+            .execute(&mut *self.tx)
+            .await
+            .map_err(app_error)?;
+        }
         // Si otra petición lo creó antes, vale su clave.
         linked_key(&mut self.tx, tenant, customer)
             .await?

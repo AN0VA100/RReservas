@@ -28,6 +28,7 @@ async fn app() -> App {
         LegalDocuments::default(),
         vec![ORIGIN.to_owned()],
         mock_provider(),
+        common::storage(),
     ));
     App {
         router: router(state.clone(), Zones::default()),

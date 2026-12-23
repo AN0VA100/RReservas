@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE booking_sensitive_notes n\n                SET content_enc = NULL, shredded_at = now(), updated_at = now()\n               FROM bookings b\n              WHERE n.tenant_id = $1 AND b.tenant_id = n.tenant_id AND b.id = n.booking_id\n                AND n.shredded_at IS NULL AND b.requested_end_at < $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c0c932c8426c54a5d6d06f65b91209f7477380b9a001b584cbae97ffb73bab49"
+}

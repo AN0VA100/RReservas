@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO privacy_consents (id, tenant_id, account_id, booking_id, purpose,\n                 granted, supersedes_id, policy_version, text_sha256, channel, recorded_at)\n             VALUES ($1, $2, $3, $4, $5, false, $6, $7, $8, 'web', now())\n             ON CONFLICT (supersedes_id) WHERE supersedes_id IS NOT NULL DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Text",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3b87a294f399c540efc113bf1dab32ead91a1276a3e91fbaf594dc275ed885a2"
+}

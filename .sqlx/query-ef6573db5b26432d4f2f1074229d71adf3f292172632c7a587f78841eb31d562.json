@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE booking_attachments\n                SET status = 'deleted', deleted_at = COALESCE(deleted_at, now())\n              WHERE booking_id = ANY($1) AND status <> 'deleted'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ef6573db5b26432d4f2f1074229d71adf3f292172632c7a587f78841eb31d562"
+}

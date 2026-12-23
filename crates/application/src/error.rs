@@ -33,6 +33,8 @@ pub enum AppError {
     NotPublishable(String),
     #[error("el local necesita al menos un propietario activo")]
     LastOwner,
+    #[error("hay citas, créditos o reembolsos pendientes; se podrá suprimir al cerrarlos")]
+    SubjectHasObligations,
     #[error("no encontrado")]
     NotFound,
     #[error("entrada inválida: {0}")]

@@ -18,6 +18,8 @@ exceptions = [
     { allow = ["MPL-2.0"], crate = "webauthn-rs-proto" },
     { allow = ["MPL-2.0"], crate = "webauthn-attestation-ca" },
     { allow = ["MPL-2.0"], crate = "crypto-glue" },
+    # Certificados raíz de Mozilla (datos), vía `reqwest` -> `rustls-platform-verifier`.
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
 ]
 # Los crates propios no se publican.
 private = { ignore = true }

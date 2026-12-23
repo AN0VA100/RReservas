@@ -48,6 +48,11 @@ pub enum TxContext {
     Worker {
         tenant_id: TenantId,
     },
+    /// Worker sin local: solo lo que pertenece a la cuenta o a la plataforma.
+    System,
+    Platform {
+        account_id: AccountId,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -73,6 +78,7 @@ pub struct ServiceConfig {
     pub allow_full_payment: bool,
     pub requires_approval: bool,
     pub requires_age_consent: bool,
+    pub allows_reference_images: bool,
     pub may_collect_sensitive_data: bool,
 }
 

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE encryption_keys SET wrapped_dek = NULL, shredded_at = now()\n              WHERE id = ANY($1) AND scope_type = ANY($2) AND shredded_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7a63671b654ccde121874f561ce948b8a070a630e4b5a71d61471890b56374cf"
+}

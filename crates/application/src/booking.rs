@@ -410,9 +410,8 @@ impl<S: BookingStore, T: Toolkit> BookingService<S, T> {
             timezone: schedule.timezone,
             slots,
             documents,
-            sensitive_document: schedule
-                .service
-                .may_collect_sensitive_data
+            sensitive_document: (schedule.service.may_collect_sensitive_data
+                || schedule.service.allows_reference_images)
                 .then(|| self.documents.sensitive_data_processing.clone()),
         })
     }

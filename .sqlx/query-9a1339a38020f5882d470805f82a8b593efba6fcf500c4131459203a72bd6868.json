@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO booking_attachments (id, tenant_id, booking_id, storage_key, mime_type,\n                 size_bytes, status)\n             SELECT $1, tenant_id, id, $3, $4, $5, 'pending_upload' FROM bookings WHERE id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9a1339a38020f5882d470805f82a8b593efba6fcf500c4131459203a72bd6868"
+}

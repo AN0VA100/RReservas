@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE accounts SET status = 'deleted', auth_version = auth_version + 1,\n                    updated_at = now() WHERE id = $1 AND status <> 'deleted'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9add1b409b72002bedb6b5eb15d81b007a44a912970ef21003f7e8dcef96bd1f"
+}

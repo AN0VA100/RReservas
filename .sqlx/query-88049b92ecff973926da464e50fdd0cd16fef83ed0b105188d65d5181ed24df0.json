@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT CASE WHEN s.allows_reference_images THEN s.max_reference_images ELSE 0 END\n                      AS \"limit!\"\n                 FROM bookings b\n                 JOIN services s ON s.tenant_id = b.tenant_id AND s.id = b.service_id\n                WHERE b.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "limit!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "88049b92ecff973926da464e50fdd0cd16fef83ed0b105188d65d5181ed24df0"
+}

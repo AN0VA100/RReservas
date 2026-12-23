@@ -1,5 +1,6 @@
 //! Casos de uso y puertos. Sin HTTP ni SQL: los adaptadores viven en `infrastructure`.
 
+pub mod attachments;
 pub mod audit;
 pub mod auth;
 pub mod availability;
@@ -14,7 +15,10 @@ pub mod onboarding;
 pub mod payment_ports;
 pub mod payments;
 pub mod ports;
+pub mod privacy;
+pub mod privacy_ports;
 pub mod reschedule;
 pub mod self_service;
+pub mod storage;
 
 pub use error::{AppError, InfraError};

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE refund_records SET notes = '' WHERE booking_id = ANY($1) AND notes <> ''",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "851ab08be68242b34e99924aff284cffb29dcc1111a51c74702bb5003ee05759"
+}

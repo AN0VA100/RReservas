@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT booking_id, consent_type, document_version,\n                      declared_at AS \"declared_at: jiff_sqlx::Timestamp\"\n                 FROM booking_consents WHERE booking_id = ANY($1) ORDER BY declared_at, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "booking_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "booking_consents",
+            "name": "booking_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "consent_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "booking_consents",
+            "name": "consent_type"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "document_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "booking_consents",
+            "name": "document_version"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "declared_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "booking_consents",
+            "name": "declared_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "20b9b60596805af9c62b0812776d29e30f7a4a5889ef6015f1763a764fee01e3"
+}

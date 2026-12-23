@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT tenant_id FROM bookings\n              WHERE customer_id = NULLIF(current_setting('app.customer_id', true), '')::uuid\n              ORDER BY tenant_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tenant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "tenant_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b013343a744a794b9e3f3d396fb05bad5e1074fe15b7957e534e432362ee44ac"
+}

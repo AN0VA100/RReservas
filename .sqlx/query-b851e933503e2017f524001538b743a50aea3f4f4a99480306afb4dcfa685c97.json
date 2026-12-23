@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM whatsapp_sessions WHERE tenant_id IS NULL AND phone_bidx = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b851e933503e2017f524001538b743a50aea3f4f4a99480306afb4dcfa685c97"
+}

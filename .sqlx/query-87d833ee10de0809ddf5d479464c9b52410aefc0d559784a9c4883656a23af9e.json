@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE data_subject_requests\n                SET requester_email_enc = NULL, resolution_summary = ''\n              WHERE subject_booking_id = ANY($1)\n                 OR account_id = (SELECT account_id FROM customers WHERE id = $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "87d833ee10de0809ddf5d479464c9b52410aefc0d559784a9c4883656a23af9e"
+}

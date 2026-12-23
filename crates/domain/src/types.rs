@@ -84,3 +84,54 @@ db_enum!(ResourceType {
 });
 
 db_enum!(DurationMode { Fixed => "fixed", Range => "range" });
+
+db_enum!(
+    /// Únicos formatos de imagen aceptados; el valor es el tipo MIME.
+    ImageKind { Jpeg => "image/jpeg", Png => "image/png", Webp => "image/webp" }
+);
+
+db_enum!(AttachmentStatus {
+    PendingUpload => "pending_upload",
+    Processing => "processing",
+    Ready => "ready",
+    Rejected => "rejected",
+    Deleted => "deleted",
+});
+
+db_enum!(ArsopStatus {
+    Received => "received",
+    Verifying => "verifying",
+    InProgress => "in_progress",
+    Completed => "completed",
+    PartiallyCompletedLegalRetention => "partially_completed_legal_retention",
+    Rejected => "rejected",
+});
+
+impl ArsopStatus {
+    /// Cerrada: ya no admite cambios.
+    #[must_use]
+    pub const fn is_final(self) -> bool {
+        match self {
+            Self::Completed | Self::PartiallyCompletedLegalRetention | Self::Rejected => true,
+            Self::Received | Self::Verifying | Self::InProgress => false,
+        }
+    }
+}
+
+db_enum!(DataCategory {
+    ReferenceAttachments => "reference_attachments",
+    SensitiveNotes => "sensitive_notes",
+    ExpiredDrafts => "expired_drafts",
+    WhatsappSessions => "whatsapp_sessions",
+    AuditLogs => "audit_logs",
+    AccountingRecords => "accounting_records",
+});
+
+db_enum!(IncidentSeverity {
+    Low => "low",
+    Medium => "medium",
+    High => "high",
+    Critical => "critical",
+});
+
+db_enum!(IncidentStatus { Open => "open", Contained => "contained", Closed => "closed" });

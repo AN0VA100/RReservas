@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (EXISTS (SELECT 1 FROM tenant_members\n                                WHERE account_id = $1 AND status = 'active')\n                    OR EXISTS (SELECT 1 FROM platform_admins\n                                WHERE account_id = $1 AND status = 'active')) AS \"held!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "held!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "be2fe9be61e298b888532c22aa40e305b764a6892b302c7698a56483ccd3da85"
+}

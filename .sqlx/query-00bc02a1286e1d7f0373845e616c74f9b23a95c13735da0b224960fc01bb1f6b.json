@@ -1,0 +1,57 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (tenant_id IS NOT NULL) AS \"own!\", data_category, retention_days,\n                      max_allowed_days\n                 FROM retention_policies\n                WHERE tenant_id IS NULL\n                   OR tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "own!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "data_category",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "retention_policies",
+            "name": "data_category"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "retention_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "retention_policies",
+            "name": "retention_days"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "max_allowed_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "retention_policies",
+            "name": "max_allowed_days"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "00bc02a1286e1d7f0373845e616c74f9b23a95c13735da0b224960fc01bb1f6b"
+}

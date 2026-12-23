@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n                   SELECT 1 FROM privacy_consents c\n                    WHERE c.booking_id = $1 AND c.purpose = $2 AND c.granted\n                      AND NOT EXISTS (SELECT 1 FROM privacy_consents r\n                                       WHERE r.supersedes_id = c.id)) AS \"granted!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "granted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "53a94d2fd1155f4140a2c0941e2ef8ec5bb383f2174001d8246bbbedd75f18d9"
+}

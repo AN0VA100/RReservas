@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.id, d.export_storage_key AS \"key!\"\n                 FROM data_subject_requests d\n                WHERE d.export_storage_key IS NOT NULL\n                  AND (d.subject_booking_id = ANY($1)\n                       OR d.account_id = (SELECT account_id FROM bookings b\n                                            JOIN customers c ON c.id = b.customer_id\n                                           WHERE b.customer_id = $2 LIMIT 1))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "data_subject_requests",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "key!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "data_subject_requests",
+            "name": "export_storage_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "835fb3895bf31362d8c2876fb8e00ba450552ce8c5b9ce0611c0beeea0a23522"
+}

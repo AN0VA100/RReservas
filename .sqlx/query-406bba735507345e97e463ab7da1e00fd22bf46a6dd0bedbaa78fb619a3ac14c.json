@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM whatsapp_sessions WHERE tenant_id = $1 AND phone_bidx IN (\n                 SELECT guest_phone_bidx FROM bookings\n                  WHERE id = ANY($2) AND guest_phone_bidx IS NOT NULL\n                 UNION\n                 SELECT a.phone_bidx FROM customers c JOIN accounts a ON a.id = c.account_id\n                  WHERE c.id = $3 AND a.phone_bidx IS NOT NULL)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "406bba735507345e97e463ab7da1e00fd22bf46a6dd0bedbaa78fb619a3ac14c"
+}

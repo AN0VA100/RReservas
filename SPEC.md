@@ -336,6 +336,13 @@ El perfil y el checklist usan `CatalogWrite` (`owner`/`admin`).
 - `app.schedule_availability()` (`SECURITY DEFINER`): encola los locales publicados cuyo horizonte quedó corto (cambio de día local) o cuya primera hora de hoy ya pasó.
 - `search_public_tenants` recibe la ventana como días desde el "hoy" de cada local y devuelve además `distance_m` y `next_slot_at`. `next_7_days` incluye hoy.
 
+### `0011_privacy_and_storage.sql`
+- `data_subject_requests.subject_booking_id` (solicitudes de un invitado) y política del worker para solicitudes sin local.
+- Único parcial en `privacy_consents (supersedes_id)`: un consentimiento se revoca una vez.
+- El titular confirma sus propios adjuntos; el worker vacía el texto libre de `reschedule_requests` al suprimir; una clave de cartera destruida se reemplaza si el cliente vuelve a reservar.
+- Trigger `app.retention_bounds`: un local no supera el `max_allowed_days` global. Siembra las políticas globales de §8.
+- `app.tenants_for_retention()` y `app.tenants_with_privacy_work()` (`SECURITY DEFINER`).
+
 ---
 
 ## 8. Privacidad por Diseño (Ley N° 21.719)
@@ -347,6 +354,10 @@ El perfil y el checklist usan `CatalogWrite` (`owner`/`admin`).
    - Acceso/Portabilidad vía `outbox_jobs` (paquete JSON + adjuntos en link firmado temporal).
    - Supresión ARSOP: distinguir alcance `tenant_id` vs global (`encryption_keys.scope_type = 'tenant_subject'` permite suprimir un local sin destruir la cuenta global ni citas en otro local). Elimina adjuntos en S3/R2, nulifica `*_enc` / `*_bidx` operativos y ejecuta `UPDATE encryption_keys SET wrapped_dek = NULL, shredded_at = now()`, preservando intactos `payments` y la prueba estructural hash de `booking_consents`.
 5. **Retención, RAT, incidentes y menores:** worker diario ejecuta `retention_policies`; `data_processors` inventaría subencargados y transferencias internacionales; `security_incidents` registra alcance y notificaciones; gate `+18` obligatorio en tatuajes y política configurable para cuentas de menores.
+6. **Supresión con obligaciones pendientes:** si el titular tiene citas vivas (`pending_approval`, `pending_payment`, `confirmed`, `checked_in`), una cancelada por el local cuyo pago aún espera elección, o reembolsos sin procesar, **no se borra nada**: la ejecución responde `409 subject_has_obligations` y la solicitud queda `in_progress` hasta que se cierren. La supresión no mueve dinero.
+7. **Supresión de la cuenta global:** se hace en cascada (cuenta y su alcance en todos los locales, conservando `payments` y la evidencia de consentimientos). La pide el propio cliente con una sesión con segundo factor y la ejecuta un worker sin intervención. Espera mientras haya obligaciones (punto 6) o la cuenta sea miembro activo de un local o `platform_admin`.
+8. **Plazos de retención por defecto (máximo):** imágenes de referencia 30 días tras la cita (180); notas sensibles 180 (730); reservas vencidas o rechazadas sin pago 7 (30); sesiones de WhatsApp 1 (7). La auditoría y los registros contables no se borran.
+9. **Plazo de respuesta ARSOP:** `ARSOP_RESPONSE_DAYS`, 30 por defecto; validar con asesoría legal. El paquete exportado se borra a los 7 días.
 
 ---
 
@@ -369,9 +380,9 @@ El perfil y el checklist usan `CatalogWrite` (`owner`/`admin`).
 - **Auth (`/auth`):** `register`, `login`, `logout`, `refresh`, `passkeys/register|login/start|finish`, `mfa/totp/enroll|verify`, `mfa/challenge`, `step-up`.
 - **Alta (`/tenants`, `aud='customer'` + MFA):** `POST /tenants`.
 - **Directorio (`/directory`):** `GET /tenants`, `GET /tenants/:slug`, `GET /tenants/:slug/availability`.
-- **Público/Invitado:** `POST /tenants/:slug/bookings` (`Idempotency-Key`), `POST /tenants/:slug/bookings/:id/attachments/presign|confirm`, `GET /manage/:token`, `POST /manage/:token/cancel`, `POST /manage/:token/reschedule-requests`, `DELETE /manage/:token/reschedule-requests/:rid`, `POST /manage/:token/payment` (abre el cobro), `POST /manage/:token/refund` (solo tras `cancelled_by_tenant`).
-- **Cliente Global (`/me`, `aud='customer'`):** `GET /bookings`, `POST /bookings/claim` (prueba de propiedad: el token del enlace de gestión), `POST /bookings/:bid/cancel|payment|refund`, `POST|DELETE /bookings/:bid/reschedule-requests`, `GET /privacy/consents`, `POST /privacy/consents/:purpose/revoke`, `GET|POST /privacy/requests`.
-- **Admin/Staff (`/admin/tenants/:tid`, `aud='staff'`, `RequirePermission`):** `profile`, `dpa/accept`, `publish-checklist`, `publish`, `members`, `resources`, `services`, `addons`, `availability-rules`, `blackouts`, `integrations/:provider` (+ `verify`), `bookings` (`approve|reject|check-in|complete|no-show|cancel-by-tenant|reschedule|sensitive-notes`), `reschedule-requests` (`approve|reject`), `payments`, `refunds` (`mark-processed`), `customers` (+ `export`), `break-glass` (+ `revoke`; el `owner` aprueba con Step-Up MFA), `audit-events`, `privacy/requests`, `privacy/retention`.
+- **Público/Invitado:** `POST /tenants/:slug/bookings` (`Idempotency-Key`), `POST /tenants/:slug/bookings/:id/attachments/presign|confirm` (sesión de cliente, o `X-Manage-Token` si es invitado), `GET /manage/:token`, `POST /manage/:token/cancel`, `POST /manage/:token/reschedule-requests`, `DELETE /manage/:token/reschedule-requests/:rid`, `POST /manage/:token/payment` (abre el cobro), `POST /manage/:token/refund` (solo tras `cancelled_by_tenant`).
+- **Cliente Global (`/me`, `aud='customer'`):** `GET /bookings`, `POST /bookings/claim` (prueba de propiedad: el token del enlace de gestión), `POST /bookings/:bid/cancel|payment|refund`, `POST|DELETE /bookings/:bid/reschedule-requests`, `GET /privacy/consents`, `POST /privacy/consents/:purpose/revoke`, `GET|POST /privacy/requests`, `GET /privacy/requests/:rid/export`.
+- **Admin/Staff (`/admin/tenants/:tid`, `aud='staff'`, `RequirePermission`):** `profile`, `dpa/accept`, `publish-checklist`, `publish`, `members`, `resources`, `services`, `addons`, `availability-rules`, `blackouts`, `integrations/:provider` (+ `verify`), `bookings` (`approve|reject|check-in|complete|no-show|cancel-by-tenant|reschedule|sensitive-notes`), `reschedule-requests` (`approve|reject`), `payments`, `refunds` (`mark-processed`), `customers` (+ `export`), `break-glass` (+ `revoke`; el `owner` aprueba con Step-Up MFA), `audit-events`, `privacy/requests` (`PATCH :rid`, `POST :rid/execute`, `GET :rid/export`), `privacy/retention` (`GET|PUT`), `bookings/:bid/attachments` (+ `/:aid`, URL de descarga).
 - **Plataforma (`/platform`, `aud='platform_admin'`, MFA):** `break-glass` (+ `revoke`; sin aprobación del `owner`, exige `legal_order_ref`), `incidents`, `processors`, `tenants/:tid/suspend`.
 - **Webhooks & Salud:** `/webhooks/mock/:tenant_id` (desarrollo), `/webhooks/mercadopago/:tenant_id`, `/webhooks/webpay/:tenant_id/return`, `/webhooks/whatsapp`, `/webhooks/google-calendar/:tenant_id`, `/health/live`, `/health/ready`.
 

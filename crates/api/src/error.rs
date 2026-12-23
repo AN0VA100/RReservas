@@ -47,6 +47,7 @@ fn parts(error: &AppError) -> (StatusCode, &'static str) {
         AppError::ConsentRequired(_) => (S::BAD_REQUEST, "consent_required"),
         AppError::Domain(DomainError::InvalidTransition { .. }) => (S::CONFLICT, "invalid_state"),
         AppError::NotFound => (S::NOT_FOUND, "not_found"),
+        AppError::SubjectHasObligations => (S::CONFLICT, "subject_has_obligations"),
         AppError::NotPublishable(_) => (S::CONFLICT, "not_publishable"),
         AppError::LastOwner => (S::CONFLICT, "last_owner"),
         AppError::Access(AccessError::Forbidden)

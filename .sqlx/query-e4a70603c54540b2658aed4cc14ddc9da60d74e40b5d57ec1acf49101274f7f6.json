@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tenant_customers SET key_id = $4, updated_at = now()\n                  WHERE tenant_id = $1 AND customer_id = $2 AND key_id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e4a70603c54540b2658aed4cc14ddc9da60d74e40b5d57ec1acf49101274f7f6"
+}

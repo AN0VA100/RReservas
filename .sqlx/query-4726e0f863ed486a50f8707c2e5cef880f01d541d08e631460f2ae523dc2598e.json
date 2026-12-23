@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE reschedule_requests SET reason = '', resolution_notes = NULL\n              WHERE booking_id = ANY($1) AND (reason <> '' OR resolution_notes IS NOT NULL)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4726e0f863ed486a50f8707c2e5cef880f01d541d08e631460f2ae523dc2598e"
+}

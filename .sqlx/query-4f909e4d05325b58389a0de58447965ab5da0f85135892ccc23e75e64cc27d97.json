@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT subject_key_id AS \"id!\" FROM bookings WHERE id = ANY($1)\n               UNION\n               SELECT key_id FROM tenant_customers WHERE tenant_id = $2 AND customer_id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4f909e4d05325b58389a0de58447965ab5da0f85135892ccc23e75e64cc27d97"
+}

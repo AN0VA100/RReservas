@@ -65,6 +65,16 @@ pub fn mock_provider() -> std::sync::Arc<MockPaymentProvider> {
     )))
 }
 
+/// Almacenamiento local en un directorio temporal propio.
+pub fn storage() -> std::sync::Arc<infrastructure::storage::Storage> {
+    let root = std::env::temp_dir().join(format!("reservas-test-{}", Uuid::new_v4().simple()));
+    let secret = zeroize::Zeroizing::new(random_bytes::<32>().unwrap().to_vec());
+    std::sync::Arc::new(infrastructure::storage::Storage::Local(
+        infrastructure::storage::LocalStorageProvider::new(root, "http://127.0.0.1:8081", secret)
+            .unwrap(),
+    ))
+}
+
 pub fn toolkit() -> CryptoToolkit {
     CryptoToolkit {
         // Costo mínimo solo para pruebas.

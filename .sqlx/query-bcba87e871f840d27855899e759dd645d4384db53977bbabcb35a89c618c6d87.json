@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO tenant_customers (tenant_id, customer_id, key_id)\n                 VALUES ($1, $2, $3) ON CONFLICT (tenant_id, customer_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bcba87e871f840d27855899e759dd645d4384db53977bbabcb35a89c618c6d87"
+}

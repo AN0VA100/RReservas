@@ -2,7 +2,7 @@
 
 use std::{net::SocketAddr, process::ExitCode};
 
-use api::{Zones, config::Config, router, workers};
+use api::{Zones, config::Config, router, storage_server, workers};
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -27,6 +27,25 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // El proveedor local sirve sus archivos en otro puerto y host.
+    let files = match config.storage_bind {
+        None => None,
+        Some(address) => match tokio::net::TcpListener::bind(address).await {
+            Ok(listener) => {
+                let app =
+                    storage_server::router(config.storage.clone(), config.allowed_origins.clone());
+                Some(tokio::spawn(async move {
+                    if let Err(error) = axum::serve(listener, app).await {
+                        tracing::error!(kind = %error.kind(), "servidor de archivos");
+                    }
+                }))
+            }
+            Err(error) => {
+                tracing::error!(kind = %error.kind(), "no se pudo abrir el puerto de archivos");
+                return ExitCode::FAILURE;
+            }
+        },
+    };
     tracing::info!(address = %config.bind, "escuchando");
     let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;
@@ -39,6 +58,9 @@ async fn main() -> ExitCode {
         config.state.availability.clone(),
         config.availability_interval,
     );
+    let jobs = workers::spawn_privacy_jobs(config.state.privacy.clone(), config.privacy_interval);
+    let retention =
+        workers::spawn_retention(config.state.privacy.clone(), config.retention_interval);
     let app =
         router(config.state, Zones::default()).into_make_service_with_connect_info::<SocketAddr>();
     let served = axum::serve(listener, app)
@@ -46,6 +68,11 @@ async fn main() -> ExitCode {
         .await;
     worker.abort();
     projector.abort();
+    jobs.abort();
+    retention.abort();
+    if let Some(files) = files {
+        files.abort();
+    }
     match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

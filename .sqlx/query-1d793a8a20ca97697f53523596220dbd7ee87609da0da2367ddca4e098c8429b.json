@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO data_processors (id, name, purpose, data_categories, hosting_country,\n                 transfer_mechanism, dpa_signed_at, is_active)\n             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "TextArray",
+        "Text",
+        "Text",
+        "Date",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1d793a8a20ca97697f53523596220dbd7ee87609da0da2367ddca4e098c8429b"
+}

@@ -56,6 +56,7 @@ async fn app_with_cache_ttl(ttl: Duration) -> App {
         LegalDocuments::default(),
         vec![ORIGIN.to_owned()],
         mock_provider(),
+        common::storage(),
     ));
     let mut zones = Zones::default();
     zones.admin = zones

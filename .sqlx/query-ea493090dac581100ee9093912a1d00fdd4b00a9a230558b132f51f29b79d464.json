@@ -1,0 +1,210 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.id, b.status, s.name AS service_name,\n                      b.requested_start_at AS \"starts_at: jiff_sqlx::Timestamp\",\n                      b.requested_end_at AS \"ends_at: jiff_sqlx::Timestamp\",\n                      b.total_price_clp, b.guest_name_enc, b.guest_email_enc,\n                      b.guest_phone_e164_enc, b.customer_notes_enc, k.id AS key_id,\n                      k.scope_type, k.scope_id, k.kek_version, k.algorithm, k.wrapped_dek\n                 FROM bookings b\n                 JOIN services s ON s.tenant_id = b.tenant_id AND s.id = b.service_id\n                 JOIN encryption_keys k ON k.id = b.subject_key_id\n                WHERE b.tenant_id = $1 AND (b.customer_id = $2 OR b.id = $3)\n                ORDER BY b.requested_start_at, b.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "service_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "services",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "starts_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "requested_start_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "ends_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "requested_end_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "total_price_clp",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "total_price_clp"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "guest_name_enc",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "guest_name_enc"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "guest_email_enc",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "guest_email_enc"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "guest_phone_e164_enc",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "guest_phone_e164_enc"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "customer_notes_enc",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "bookings",
+            "name": "customer_notes_enc"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "key_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "scope_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "scope_type"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "scope_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "scope_id"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "kek_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "kek_version"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "algorithm",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "algorithm"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "wrapped_dek",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "encryption_keys",
+            "name": "wrapped_dek"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "ea493090dac581100ee9093912a1d00fdd4b00a9a230558b132f51f29b79d464"
+}

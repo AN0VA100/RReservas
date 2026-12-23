@@ -1,5 +1,6 @@
 //! Adaptadores: PostgreSQL con RLS, criptografía, auditoría y protocolos de autenticación.
 
+pub mod attachment_store;
 pub mod audit;
 pub mod booking_store;
 pub mod break_glass_store;
@@ -7,12 +8,15 @@ pub mod catalog_store;
 pub mod crypto;
 pub mod db;
 pub mod directory_store;
+pub mod image;
 pub mod jwt;
 pub mod onboarding_store;
 pub mod passkey;
 pub mod password;
 pub mod payment_store;
 pub mod payments;
+pub mod privacy_store;
+pub mod storage;
 pub mod store;
 pub mod toolkit;
 pub mod totp;
