@@ -1234,6 +1234,10 @@ async fn a_booking_whose_time_passed_cannot_be_paid_nor_confirmed() {
 
 // ── Correos de cuenta ───────────────────────────────────────────────────────
 
+/// La cola de `account.email` es de toda la plataforma: dos pruebas entregando a la vez se
+/// quitan los trabajos y el correo termina en el buzón simulado de la otra.
+static ACCOUNT_MAIL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 impl Shop {
     /// El secreto del último enlace enviado a esa dirección.
     async fn link(&self, address: &str, path: &str) -> String {
@@ -1255,6 +1259,7 @@ impl Shop {
 
 #[tokio::test]
 async fn email_links_verify_and_reset_once_and_close_every_session() {
+    let _mail = ACCOUNT_MAIL.lock().await;
     let shop = shop().await;
     let app = &shop.app;
     let email = app.register().await;
@@ -1310,6 +1315,7 @@ async fn email_links_verify_and_reset_once_and_close_every_session() {
 
 #[tokio::test]
 async fn registering_a_taken_email_warns_its_owner_only() {
+    let _mail = ACCOUNT_MAIL.lock().await;
     let shop = shop().await;
     let email = shop.app.register().await;
     let reply = shop
